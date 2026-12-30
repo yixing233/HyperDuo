@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">HyperDuo</string>
+    <string name="tablet_status_preview">状态栏预览</string>
+    <string name="tablet_back">返回列表</string>
     <string name="xposed_description">把状态栏的 Wi-Fi、移动信号与电池合并为一个仿 iPhone Duo 的三合一体图标。</string>
 
 

@@ -10,6 +10,12 @@
 
 package io.github.yixing233.hyperduo.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.key
+import androidx.compose.ui.unit.Dp
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -175,6 +181,7 @@ private data class ZoneSelection(val zone: TrioZones.Zone, val part: TrioZones.P
 /** Keep sheet and placement state alive when individual sections scroll off screen. */
 @Composable
 internal fun DrawingEditor(
+    wide: Boolean,
     listState: LazyListState,
     contentPadding: PaddingValues,
     active: Boolean,
@@ -184,7 +191,7 @@ internal fun DrawingEditor(
     onResetColors: () -> Unit,
     snapshotForStyle: (Int) -> TrioSettings,
 ) {
-    var editing by remember { mutableStateOf<TrioSettingsPart?>(null) }
+    var editing by rememberSaveable { mutableStateOf<TrioSettingsPart?>(null) }
     var sheetVisible by remember(editing) { mutableStateOf(editing != null) }
     var pendingColor by remember { mutableStateOf<RoleColor?>(null) }
     var pendingReset by remember { mutableStateOf(false) }
@@ -211,6 +218,7 @@ internal fun DrawingEditor(
     var selectedZone by rememberSaveable(settings.trioStyle) { mutableStateOf(TrioZones.Zone.CENTRE) }
     val openZone = selectedZone.takeIf { it in zonesFor(appearance) } ?: TrioZones.Zone.CENTRE
     val chooseZone: (TrioZones.Zone) -> Unit = { zone ->
+        if (wide) editing = null
         selectedZone = zone
         pressed = zone
         picking = zone
@@ -237,13 +245,18 @@ internal fun DrawingEditor(
     }
 
     val windowHeight = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
-    val previewHeight = (windowHeight / 6).coerceIn(86.dp, 164.dp)
+    val previewHeight = if (wide) (windowHeight * .30f).coerceIn(144.dp, 280.dp)
+        else (windowHeight / 6).coerceIn(86.dp, 164.dp)
+    val detail = editing.takeIf { wide }
+    val sample = detail?.takeIf {
+        it == TrioSettingsPart.Readouts || (it == TrioSettingsPart.Type && appearance.typeOutOfRing) ||
+            (it == TrioSettingsPart.Mobile && appearance.stackedOut())
+    }
     val surface = MiuixTheme.colorScheme.surface
-    val themes = listOf(R.string.drawing_theme_system, R.string.drawing_theme_light, R.string.drawing_theme_dark)
-    val pinScenes = windowHeight >= 600.dp
+    val pinScenes = !wide && windowHeight >= 600.dp
     val scenes: @Composable () -> Unit = {
-        SceneSelector(scene, { scene = it }, Modifier.fillMaxWidth())
-        Text(
+        SceneSelector(scene, { scene = it }, Modifier.fillMaxWidth(), wrap = wide)
+        if (sample == null) Text(
             stringResource(R.string.preview_edit_hint),
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
@@ -251,7 +264,7 @@ internal fun DrawingEditor(
         )
     }
 
-    SectionList(listState, contentPadding) {
+    val overview: LazyListScope.() -> Unit = {
         item("master") {
             Card {
                 SwitchPreference(
@@ -269,19 +282,18 @@ internal fun DrawingEditor(
         }
         item("style") {
             DrawingStyleSelector(settings, scene, dark, snapshotForStyle) { style ->
+                editing = null
                 lastSelection = null
                 update { it.setTrioStyle(style) }
             }
         }
-        stickyHeader(key = "preview") {
-            // LazyColumn pins at the window edge. Keep the preview just below the
-            // collapsing title while the rest of the list still scrolls under it.
-            Column(Modifier.fillMaxWidth().graphicsLayer {
-                val header = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "preview" }
-                translationY = (-(header?.offset ?: 0) - PageTopGap.toPx()).coerceAtLeast(0f)
-            }.background(surface)) {
-                Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
-                    DrawingGlyph(
+        val preview: @Composable () -> Unit = {
+            val pin = if (wide) Modifier else Modifier.pinBelowTitle(listState, "preview")
+            Column(Modifier.fillMaxWidth().then(pin).background(surface)) {
+                PreviewPanel(previewTheme, { previewTheme = it }, dark) {
+                    if (sample != null) {
+                        DrawingSettingsPreview(sample, settings, scene, dark, previewHeight)
+                    } else DrawingGlyph(
                         settings = settings,
                         scene = scene,
                         dark = dark,
@@ -305,41 +317,35 @@ internal fun DrawingEditor(
                         onEditBattery = { editing = TrioSettingsPart.Battery },
                         modifier = Modifier.fillMaxWidth().height(previewHeight),
                     )
-                    val themeLabel = stringResource(themes[previewTheme])
-                    IconButton(
-                        onClick = { previewTheme = (previewTheme + 1) % themes.size },
-                        modifier = Modifier.align(Alignment.TopEnd).size(48.dp),
-                    ) {
-                        Icon(
-                            imageVector = when (previewTheme) {
-                                1 -> Lucide.Sun
-                                2 -> Lucide.Moon
-                                else -> Lucide.Monitor
-                            },
-                            contentDescription = stringResource(R.string.preview_background, themeLabel),
-                            tint = (if (dark) Color.White else Color.Black).copy(alpha = 0.7f),
-                            modifier = Modifier.size(20.dp),
-                        )
-                    }
                 }
                 if (pinScenes) scenes()
             }
         }
+        if (wide) item("preview") { preview() } else stickyHeader(key = "preview") { preview() }
         if (!pinScenes) item("scenes") { Column { scenes() } }
+    }
+    BackHandler(enabled = detail != null && picking == null) { editing = null }
+    val rightState = if (detail == null) listState else key(detail) { rememberLazyListState() }
+    SectionList(
+        listState = rightState,
+        contentPadding = contentPadding,
+        leading = overview.takeIf { wide },
+    ) {
+        if (!wide) overview()
+        if (detail != null) {
+            inlineEditor(rightState, detail, settings, update, onEditColor, onResetColors, ringSettings) { editing = null }
+            return@SectionList
+        }
         item("order") {
             DrawingSection(R.string.drawing_order_title, PaddingValues(horizontal = 12.dp, vertical = 12.dp)) {
                 val zones = zonesFor(appearance)
-                TabRowWithContour(
-                    tabs = zones.map { zone -> stringResource(zoneLabelRes(zone, appearance)) },
-                    selectedTabIndex = zones.indexOf(openZone).coerceAtLeast(0),
-                    onTabSelected = { index ->
-                        selectedZone = zones[index]
-                        pressed = null
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                )
+                ZoneSelector(
+                    zones.map { zone -> stringResource(zoneLabelRes(zone, appearance)) },
+                    zones.indexOf(openZone).coerceAtLeast(0),
+                ) { index ->
+                    selectedZone = zones[index]
+                    pressed = null
+                }
 
                 val chain = appearance.ringZones[openZone.ordinal]
                 if (appearance.signalOutOfRing) {
@@ -435,7 +441,7 @@ internal fun DrawingEditor(
     }
 
     val current = editing
-    if (current != null) {
+    if (!wide && current != null) {
         PartSettingsSheet(
             show = sheetVisible,
             part = current,
@@ -476,7 +482,72 @@ internal fun DrawingEditor(
     }
 }
 
-/** A labelled card using the same section rhythm as the settings page. */
+/** Keep lazy headers below the collapsing toolbar without relaying out their contents. */
+private fun Modifier.pinBelowTitle(state: LazyListState, key: String) = graphicsLayer {
+    val header = state.layoutInfo.visibleItemsInfo.firstOrNull { it.key == key }
+    translationY = (-(header?.offset ?: 0) - PageTopGap.toPx()).coerceAtLeast(0f)
+}
+
+@Composable
+private fun PreviewPanel(theme: Int, onTheme: (Int) -> Unit, dark: Boolean, content: @Composable () -> Unit) {
+    val label = when (theme) {
+        1 -> R.string.drawing_theme_light
+        2 -> R.string.drawing_theme_dark
+        else -> R.string.drawing_theme_system
+    }
+    Box(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+        Column { content() }
+        IconButton(
+            onClick = { onTheme((theme + 1) % 3) },
+            modifier = Modifier.align(Alignment.TopEnd).size(48.dp),
+        ) {
+            Icon(
+                imageVector = when (theme) {
+                    1 -> Lucide.Sun
+                    2 -> Lucide.Moon
+                    else -> Lucide.Monitor
+                },
+                contentDescription = stringResource(R.string.preview_background, stringResource(label)),
+                tint = (if (dark) Color.White else Color.Black).copy(alpha = 0.7f),
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+private fun LazyListScope.inlineEditor(
+    state: LazyListState,
+    part: TrioSettingsPart,
+    settings: TrioSettings,
+    update: ((SettingsRepository) -> Unit) -> Unit,
+    onEditColor: (RoleColor) -> Unit,
+    onResetColors: () -> Unit,
+    ringSettings: TrioSettings = settings,
+    onBack: () -> Unit,
+) {
+    stickyHeader(key = "editorTitle") {
+        Row(
+            Modifier.fillMaxWidth().pinBelowTitle(state, "editorTitle")
+                .background(MiuixTheme.colorScheme.surface).padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                Icon(Lucide.ChevronLeft, contentDescription = stringResource(R.string.tablet_back),
+                    tint = MiuixTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+            }
+            Text(stringResource(editorLabel(part, TrioAppearance.of(settings))),
+                style = MiuixTheme.textStyles.body1, fontWeight = FontWeight.SemiBold)
+        }
+    }
+    item(part) {
+        Card {
+            Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+                PartSettingsContent(part, settings, update, onEditColor, onResetColors, ringSettings)
+            }
+        }
+    }
+}
+
 @Composable
 private fun DrawingSection(
     titleRes: Int,
@@ -498,10 +569,15 @@ private fun DrawingSection(
 /** The overview describes the saved placement, independent of the sample scene. */
 @Composable
 internal fun PartsPage(
+    wide: Boolean,
+    editing: TrioSettingsPart?,
+    update: ((SettingsRepository) -> Unit) -> Unit,
+    onEditColor: (RoleColor) -> Unit,
+    onResetColors: () -> Unit,
     listState: LazyListState,
     contentPadding: PaddingValues,
     settings: TrioSettings,
-    onEdit: (TrioSettingsPart) -> Unit,
+    onEdit: (TrioSettingsPart?) -> Unit,
     installingFont: Boolean,
     onChooseFont: () -> Unit,
     onClearFont: (String) -> Unit,
@@ -518,7 +594,21 @@ internal fun PartsPage(
                 TrioSettingsPart.Readouts),
         )
     }
-    SectionList(listState, contentPadding, 6.dp) {
+    val detail = editing.takeIf { wide }
+    BackHandler(enabled = detail != null) { onEdit(null) }
+    val rightState = if (detail == null) listState else key(detail) { rememberLazyListState() }
+    val preview: LazyListScope.() -> Unit = {
+        item("componentPreview") {
+            ComponentPreview(detail, settings, wide = true)
+        }
+    }
+    SectionList(
+        rightState, contentPadding, 6.dp, leading = preview.takeIf { wide },
+    ) {
+        if (detail != null) {
+            inlineEditor(rightState, detail, settings, update, onEditColor, onResetColors) { onEdit(null) }
+            return@SectionList
+        }
         groups.forEach { (heading, parts) ->
             item(heading) {
                 DrawingSection(heading, PaddingValues(0.dp)) {
@@ -689,7 +779,8 @@ private fun DrawingStyleSelector(
                 horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
             ) {
                 DrawingSmallPreview(sample, scene, dark,
-                    Modifier.size(width = 66.dp, height = 30.dp).clip(RoundedCornerShape(10.dp)))
+                    Modifier.weight(1f, fill = false).size(width = 66.dp, height = 30.dp)
+                        .clip(RoundedCornerShape(10.dp)))
                 Text(stringResource(labels[index]), style = MiuixTheme.textStyles.body1,
                     color = if (chosen) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurface)
             }
@@ -770,7 +861,7 @@ private fun DrawingSmallPreview(
  * Compose layer from showing a square edge underneath the 12dp it rounds to.
  */
 @Composable
-internal fun ComponentPreview(part: TrioSettingsPart, settings: TrioSettings) {
+internal fun ComponentPreview(part: TrioSettingsPart?, settings: TrioSettings, wide: Boolean = false) {
     var scene by rememberSaveable(part) {
         mutableStateOf(when (part) {
             TrioSettingsPart.Type -> PreviewScene.NoWifi
@@ -779,25 +870,39 @@ internal fun ComponentPreview(part: TrioSettingsPart, settings: TrioSettings) {
             else -> PreviewScene.Normal
         })
     }
-    DrawingSettingsPreview(part, settings, scene, androidx.compose.foundation.isSystemInDarkTheme())
-    SceneSelector(scene, { scene = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp))
+    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    if (wide) {
+        var theme by rememberSaveable { mutableIntStateOf(0) }
+        val dark = when (theme) { 1 -> false; 2 -> true; else -> systemDark }
+        val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
+        DrawingSection(R.string.tablet_status_preview) {
+            PreviewPanel(theme, { theme = it }, dark) {
+                DrawingSettingsPreview(part, settings, scene, dark, (height * .34f).coerceIn(156.dp, 300.dp))
+            }
+            SceneSelector(scene, { scene = it }, Modifier.fillMaxWidth().padding(top = 8.dp), wrap = true)
+        }
+    } else {
+        DrawingSettingsPreview(part, settings, scene, systemDark)
+        SceneSelector(scene, { scene = it }, Modifier.fillMaxWidth().padding(vertical = 10.dp))
+    }
 }
 
 @Composable
 private fun DrawingSettingsPreview(
-    part: TrioSettingsPart, settings: TrioSettings, scene: PreviewScene, dark: Boolean,
+    part: TrioSettingsPart?, settings: TrioSettings, scene: PreviewScene, dark: Boolean,
+    height: Dp = 92.dp,
 ) {
     val a = TrioAppearance.of(settings)
     val shape = RoundedCornerShape(12.dp)
     if (part == TrioSettingsPart.Readouts) {
-        DrawingReadoutSample(settings, dark, Modifier.fillMaxWidth().height(92.dp))
+        DrawingReadoutSample(settings, dark, Modifier.fillMaxWidth().height(height))
         Text(stringResource(R.string.drawing_readout_sample_summary),
             style = MiuixTheme.textStyles.footnote2,
             color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
             modifier = Modifier.padding(vertical = 4.dp))
     } else {
         DrawingSmallPreview(settings, scene, dark,
-            Modifier.fillMaxWidth().height(92.dp).clip(shape),
+            Modifier.fillMaxWidth().height(height).clip(shape),
             outType = part == TrioSettingsPart.Type && a.typeOutOfRing,
             // The cell follows what the signal actually is this frame: the stacked reading
             // only exists out of ring with its switch on. In every other case the glyph
@@ -1694,7 +1799,17 @@ private fun SceneSelector(
     selected: PreviewScene,
     onSelect: (PreviewScene) -> Unit,
     modifier: Modifier = Modifier,
+    wrap: Boolean = false,
 ) {
+    if (wrap) {
+        FlowRow(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            PreviewScene.entries.forEach { entry ->
+                SceneChip(stringResource(entry.labelRes), selected == entry) { onSelect(entry) }
+            }
+        }
+        return
+    }
     val scroll = rememberLazyListState(initialFirstVisibleItemIndex = selected.ordinal)
     LaunchedEffect(selected) {
         val visible = scroll.layoutInfo.visibleItemsInfo.firstOrNull { it.index == selected.ordinal }
@@ -1714,6 +1829,28 @@ private fun SceneSelector(
 }
 
 /** One state chip. */
+@Composable
+private fun ZoneSelector(labels: List<String>, selected: Int, onSelect: (Int) -> Unit) {
+    val measurer = rememberTextMeasurer()
+    val style = MiuixTheme.textStyles.body2.copy(fontWeight = FontWeight.Bold)
+    BoxWithConstraints(Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+        // The contour uses equal slots. Avoid truncating a long zone name even when selected.
+        val slot = (constraints.maxWidth - with(LocalDensity.current) { 8.dp.roundToPx() }) / labels.size
+        val padding = with(LocalDensity.current) { 12.dp.roundToPx() }
+        if (labels.all { measurer.measure(it, style).size.width + padding <= slot }) {
+            TabRowWithContour(tabs = labels, selectedTabIndex = selected,
+                onTabSelected = onSelect, modifier = Modifier.fillMaxWidth())
+        } else {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                labels.forEachIndexed { index, label ->
+                    SceneChip(label, index == selected) { onSelect(index) }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun SceneChip(label: String, selected: Boolean, onClick: () -> Unit) {
     Box(

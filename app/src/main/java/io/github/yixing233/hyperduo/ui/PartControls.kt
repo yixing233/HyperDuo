@@ -766,10 +766,6 @@ internal fun PartSettingsSheet(
     ringSettings: TrioSettings = settings,
 ) {
     val a = TrioAppearance.of(settings)
-    val rows = slidersForEditor(part).filter { it.visible(a) }
-    val controls = contentControlsFor(part)
-    val colors = if (part == TrioSettingsPart.Colors) RoleColor.entries
-        else part.part?.let(::roleColorsForPart).orEmpty()
     val density = LocalDensity.current
     val height = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
     val compact = height < 600.dp || density.fontScale > 1.3f
@@ -807,85 +803,102 @@ internal fun PartSettingsSheet(
                 Column(modifier = Modifier.weight(1f, fill = false)
                     .verticalScroll(rememberScrollState()).padding(horizontal = 4.dp)) {
                     if (compact) preview?.invoke()
-                    controls.forEach { control -> ContentControlRow(control, settings, update, ringSettings) }
-                    if (part == TrioSettingsPart.Battery && a.capsule) {
-                        CapsuleContainerRows(settings, update)
-                    }
-                    if (rows.isEmpty() && colors.isEmpty() && controls.isEmpty()) {
-                        Text(
-                            text = stringResource(R.string.drawing_settings_none),
-                            style = MiuixTheme.textStyles.footnote1,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                            modifier = Modifier.padding(vertical = 8.dp),
-                        )
-                    }
-
-                    if (colors.isNotEmpty()) {
-                        SwitchPreference(
-                            checked = a.roleColors,
-                            title = stringResource(R.string.color_role_title),
-                            insideMargin = SettingsItemMargin,
-                            enabled = a.glyph,
-                            onCheckedChange = { value -> update { it.setRoleColors(value) } },
-                        )
-                    }
-                    if (part == TrioSettingsPart.Policy || part == TrioSettingsPart.Colors) {
-                        IntSlider(
-                            value = settings.lowThreshold,
-                            min = Prefs.MIN_LOW_THRESHOLD,
-                            max = Prefs.MAX_LOW_THRESHOLD,
-                            title = stringResource(R.string.low_threshold_title),
-                            summary = stringResource(R.string.low_threshold_summary),
-                            enabled = a.glyph && (a.roleColors || (a.ring && a.lowShowsValue)),
-                            onValueChange = { value -> update { it.setLowThreshold(value) } },
-                        )
-                    }
-
-                    rows.forEach { spec ->
-                        // The hint is resolved in a composable scope and passed down, the
-                        // same shape the size page uses: a row that is live has nothing to
-                        // explain, and a tooltip saying nothing would still eat the press.
-                        val hint = gateHintFor(spec, a)
-                        if (hint == null) {
-                            SliderRow(spec, settings, update)
-                        } else {
-                            TooltipBox(text = hint, enabled = true) {
-                                SliderRow(spec, settings, update)
-                            }
-                        }
-                    }
-
-                    colors.forEach { role ->
-                        ArrowPreference(
-                            title = stringResource(role.labelRes),
-                            summary = stringResource(R.string.color_field_summary),
-                            insideMargin = SettingsItemMargin,
-                            startAction = {
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Swatch(colorFor(settings, role, onDark = true))
-                                    Swatch(colorFor(settings, role, onDark = false))
-                                }
-                            },
-                            // Gated on the same two switches the colour page uses: with
-                            // per-role colours off these values are not read at all, so
-                            // editing them here would change nothing on screen.
-                            enabled = a.glyph && a.roleColors,
-                            onClick = { onEditColor(role) },
-                        )
-                    }
-
-                    if (part == TrioSettingsPart.Colors) {
-                        ArrowPreference(
-                            title = stringResource(R.string.color_reset),
-                            summary = stringResource(R.string.color_reset_summary),
-                            insideMargin = SettingsItemMargin,
-                            enabled = a.glyph && a.roleColors,
-                            onClick = onResetColors,
-                        )
-                    }
+                    PartSettingsContent(part, settings, update, onEditColor, onResetColors, ringSettings)
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun PartSettingsContent(
+    part: TrioSettingsPart,
+    settings: TrioSettings,
+    update: ((SettingsRepository) -> Unit) -> Unit,
+    onEditColor: (RoleColor) -> Unit,
+    onResetColors: () -> Unit,
+    ringSettings: TrioSettings = settings,
+) {
+    val a = TrioAppearance.of(settings)
+    val rows = slidersForEditor(part).filter { it.visible(a) }
+    val controls = contentControlsFor(part)
+    val colors = if (part == TrioSettingsPart.Colors) RoleColor.entries
+        else part.part?.let(::roleColorsForPart).orEmpty()
+    controls.forEach { control -> ContentControlRow(control, settings, update, ringSettings) }
+    if (part == TrioSettingsPart.Battery && a.capsule) {
+        CapsuleContainerRows(settings, update)
+    }
+    if (rows.isEmpty() && colors.isEmpty() && controls.isEmpty()) {
+        Text(
+            text = stringResource(R.string.drawing_settings_none),
+            style = MiuixTheme.textStyles.footnote1,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+            modifier = Modifier.padding(vertical = 8.dp),
+        )
+    }
+
+    if (colors.isNotEmpty()) {
+        SwitchPreference(
+            checked = a.roleColors,
+            title = stringResource(R.string.color_role_title),
+            insideMargin = SettingsItemMargin,
+            enabled = a.glyph,
+            onCheckedChange = { value -> update { it.setRoleColors(value) } },
+        )
+    }
+    if (part == TrioSettingsPart.Policy || part == TrioSettingsPart.Colors) {
+        IntSlider(
+            value = settings.lowThreshold,
+            min = Prefs.MIN_LOW_THRESHOLD,
+            max = Prefs.MAX_LOW_THRESHOLD,
+            title = stringResource(R.string.low_threshold_title),
+            summary = stringResource(R.string.low_threshold_summary),
+            enabled = a.glyph && (a.roleColors || (a.ring && a.lowShowsValue)),
+            onValueChange = { value -> update { it.setLowThreshold(value) } },
+        )
+    }
+
+    rows.forEach { spec ->
+        // The hint is resolved in a composable scope and passed down, the
+        // same shape the size page uses: a row that is live has nothing to
+        // explain, and a tooltip saying nothing would still eat the press.
+        val hint = gateHintFor(spec, a)
+        if (hint == null) {
+            SliderRow(spec, settings, update)
+        } else {
+            TooltipBox(text = hint, enabled = true) {
+                SliderRow(spec, settings, update)
+            }
+        }
+    }
+
+    colors.forEach { role ->
+        ArrowPreference(
+            title = stringResource(role.labelRes),
+            summary = stringResource(R.string.color_field_summary),
+            insideMargin = SettingsItemMargin,
+            startAction = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Swatch(colorFor(settings, role, onDark = true))
+                    Swatch(colorFor(settings, role, onDark = false))
+                }
+            },
+            // Gated on the same two switches the colour page uses: with
+            // per-role colours off these values are not read at all, so
+            // editing them here would change nothing on screen.
+            enabled = a.glyph && a.roleColors,
+            onClick = { onEditColor(role) },
+        )
+    }
+
+    if (part == TrioSettingsPart.Colors) {
+        ArrowPreference(
+            title = stringResource(R.string.color_reset),
+            summary = stringResource(R.string.color_reset_summary),
+            insideMargin = SettingsItemMargin,
+            enabled = a.glyph && a.roleColors,
+            onClick = onResetColors,
+        )
     }
 }
 

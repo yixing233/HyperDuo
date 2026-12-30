@@ -35,6 +35,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.ui.geometry.Offset
 import kotlin.math.abs
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
@@ -48,6 +49,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -194,16 +197,20 @@ import top.yukonga.miuix.kmp.utils.PressFeedbackType
  */
 internal val SettingsItemMargin = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
 
-/**
- * Cap of the page content column, shared by the top bar.
- *
- * Every page renders through one phone-width column; on a wide window - a tablet
- * in landscape - an uncapped column stretches every card edge to edge, and the two
- * places that scale their height off the width (the drawing page's glyph preview
- * and the About page's activation cards) balloon with it, which is what issue #56
- * reports. Phone windows are narrower than this, so the cap never engages there.
- */
+/** The header and both panes share a single width limit. */
 internal val PageContentWidth = 600.dp
+private val WideContentWidth = 1144.dp
+
+@Composable
+private fun useTwoPanes(): Boolean {
+    val size = LocalWindowInfo.current.containerSize
+    val cutout = WindowInsets.displayCutout
+    val direction = LocalLayoutDirection.current
+    return with(LocalDensity.current) {
+        val width = size.width - cutout.getLeft(this, direction) - cutout.getRight(this, direction)
+        width > size.height && width.toDp() >= 800.dp && size.height.toDp() >= 480.dp
+    }
+}
 
 /**
  * Blur radius of the top bar, in dp.
@@ -306,7 +313,8 @@ fun SettingsScreen(repository: SettingsRepository) {
     var editing by remember { mutableStateOf<RoleColor?>(null) }
     // Which component's sheet is open. Owned here rather than inside the page so the sheet
     // is not torn down and rebuilt as the lazy items around it recompose.
-    val partEditing = remember { mutableStateOf<TrioSettingsPart?>(null) }
+    val wide = useTwoPanes()
+    val partEditing = rememberSaveable { mutableStateOf<TrioSettingsPart?>(null) }
     var resettingColors by remember { mutableStateOf(false) }
     var restarting by remember { mutableStateOf(false) }
     // The section the page is on *is* the top of the back stack, rather than a
@@ -366,6 +374,7 @@ fun SettingsScreen(repository: SettingsRepository) {
     fun selectTab(next: SettingsTab) {
         val backStack = nav.backStack
         if (backStack.lastOrNull() == next.route) return
+        partEditing.value = null
         if (backStack.contains(next.route)) {
             nav.popUntil { it == next.route }
         } else {
@@ -531,9 +540,10 @@ fun SettingsScreen(repository: SettingsRepository) {
                             restarter.reset()
                             restarting = true
                         }
-                        SettingsPage(currentTab, currentTab == openTab, padding.calculateBottomPadding(), restart) { listState, insets ->
+                        SettingsPage(currentTab, currentTab == openTab, wide, padding.calculateBottomPadding(), restart) { listState, insets ->
                             when (currentTab) {
                                 SettingsTab.Drawing -> DrawingEditor(
+                                    wide = wide,
                                     listState = listState,
                                     contentPadding = insets,
                                     active = serviceState.value != null,
@@ -544,6 +554,11 @@ fun SettingsScreen(repository: SettingsRepository) {
                                     snapshotForStyle = { style -> repository.readForStyle(style) },
                                 )
                                 SettingsTab.Parts -> PartsPage(
+                                    wide = wide,
+                                    editing = partEditing.value,
+                                    update = { block -> update(block) },
+                                    onEditColor = { editing = it },
+                                    onResetColors = { resettingColors = true },
                                     listState = listState,
                                     contentPadding = insets,
                                     settings = settingsState.value,
@@ -559,8 +574,13 @@ fun SettingsScreen(repository: SettingsRepository) {
                                         scope.launch { FontInstaller.remove(fontPath) }
                                     },
                                 )
-                                SettingsTab.About -> SectionList(listState, insets, 12.dp) {
-                                    aboutTab(settingsState.value, serviceState.value, updater, showMessage) {
+                                SettingsTab.About -> SectionList(listState, insets, 12.dp,
+                                    leading = if (wide) ({
+                                        aboutStatus(settingsState.value, serviceState.value)
+                                    }) else null,
+                                ) {
+                                    if (!wide) aboutStatus(settingsState.value, serviceState.value)
+                                    aboutTab(settingsState.value, updater, showMessage) {
                                         block -> update(block)
                                     }
                                 }
@@ -576,7 +596,7 @@ fun SettingsScreen(repository: SettingsRepository) {
             // The component sheet, opened from the components page. Rendered here so it sits
             // above the page rather than inside its scroll.
             val editingPart = partEditing.value
-            if (editingPart != null) {
+            if (editingPart != null && !wide) {
                 PartSettingsSheet(
                     show = true,
                     part = editingPart,
@@ -666,6 +686,7 @@ fun SettingsScreen(repository: SettingsRepository) {
 private fun SettingsPage(
     tab: SettingsTab,
     isTop: Boolean,
+    wide: Boolean,
     bottomPadding: Dp,
     onRestart: () -> Unit,
     content: @Composable (LazyListState, PaddingValues) -> Unit,
@@ -694,7 +715,7 @@ private fun SettingsPage(
             // Crossfade the two blur passes as the large title collapses.
             val collapsed = scrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
             Box(
-                modifier = Modifier.clipToBounds(),
+                modifier = Modifier.fillMaxWidth().clipToBounds(),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 if (barBlurSupported) {
@@ -750,7 +771,8 @@ private fun SettingsPage(
                 }
                 TopAppBar(
                     title = pageTitle,
-                    modifier = Modifier.widthIn(max = PageContentWidth),
+                    modifier = Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                        .widthIn(max = if (wide) WideContentWidth else PageContentWidth),
                     // Transparent on purpose: the bar's own background is now the two
                     // layers above (or the opaque fallback when shaders are unsupported),
                     // and a second opaque pass would hide the blur entirely.
@@ -994,6 +1016,10 @@ private fun NavigationPill(
     val fitted = widthFraction + (count - 2).coerceAtLeast(0) * 0.07f
     val interaction = rememberNavigationDragState(openIndex, count, onSelect)
     val density = LocalDensity.current
+    val pillHeight = if (labels == Prefs.NAV_LABELS_BOTH) {
+        // Leave room for the icon, label and the inset glass selection.
+        maxOf(height, 40.dp + with(density) { 16.sp.toDp() })
+    } else height
     val direction = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1f else 1f
     val accent = MiuixTheme.colorScheme.primary
     val ink = MiuixTheme.colorScheme.onSurface
@@ -1057,10 +1083,10 @@ private fun NavigationPill(
 
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         BoxWithConstraints(
-            Modifier.fillMaxWidth(fitted)
+            Modifier.widthIn(max = 416.dp / fitted).fillMaxWidth(fitted)
                 .navigationBarsPadding()
                 .padding(bottom = 8.dp)
-                .height(height),
+                .height(pillHeight),
         ) {
             val slot = (maxWidth - 8.dp) / count
             val slotPx = with(density) { slot.toPx() }
@@ -1077,7 +1103,7 @@ private fun NavigationPill(
                     .absoluteOffset {
                         IntOffset((direction * (interaction.position - (count - 1) / 2f) * slotPx).roundToInt(), 0)
                     }
-                    .width(slot).height(height - 8.dp)
+                    .width(slot).height(pillHeight - 8.dp)
                     .clip(shape)
                     .background(if (darkTheme) Color.White.copy(alpha = 0.18f)
                         else Color.Black.copy(alpha = 0.08f)))
@@ -1145,7 +1171,7 @@ private fun NavigationPill(
                     .absoluteOffset {
                         IntOffset((direction * (interaction.position - (count - 1) / 2f) * slotPx + panelShift).roundToInt(), 0)
                     }
-                    .width(slot).height(height - 8.dp)
+                    .width(slot).height(pillHeight - 8.dp)
                     .then(lensMaterial))
             }
             // Input stays on the unscaled capsule. Enlarging the glass does not move
@@ -1307,8 +1333,30 @@ internal fun SectionList(
     listState: LazyListState,
     contentPadding: PaddingValues,
     spacing: Dp = 0.dp,
+    leading: (LazyListScope.() -> Unit)? = null,
     content: LazyListScope.() -> Unit,
 ) {
+    if (leading != null) {
+        Row(
+            Modifier.windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .widthIn(max = WideContentWidth).fillMaxSize(),
+        ) {
+            LazyColumn(
+                modifier = Modifier.weight(0.45f).fillMaxHeight(),
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(spacing),
+                content = leading,
+            )
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.weight(0.55f).fillMaxHeight(),
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(spacing),
+                content = content,
+            )
+        }
+        return
+    }
     LazyColumn(
         state = listState,
         modifier = Modifier
@@ -1335,15 +1383,17 @@ private fun SliderSpec.firstHint(a: TrioAppearance): String? {
 
 
 /** About: activation state, the counters, module info, updates and the log switch. */
+private fun LazyListScope.aboutStatus(settings: TrioSettings, service: XposedService?) {
+    item { ActivatedRow(settings = settings, service = service) }
+    item { InfoCard(service = service) }
+}
+
 private fun LazyListScope.aboutTab(
     settings: TrioSettings,
-    service: XposedService?,
     updater: UpdateController,
     showMessage: (String) -> Unit,
     update: ((SettingsRepository) -> Unit) -> Unit,
 ) {
-    item { ActivatedRow(settings = settings, service = service) }
-    item { InfoCard(service = service) }
     item { UpdateCard(updater, showMessage) }
     item {
         Card {
@@ -1725,9 +1775,7 @@ private fun InfoRow(label: String, value: String, bottomPadding: Dp = 24.dp) {
  * The top block of the about page: a tall "activated" card on the left and two
  * short statistic cards stacked on the right.
  *
- * <p>The size is driven by aspectRatio(1f) rather than a fixed height, matching
- * the reference: the side length follows the available width on any device, so
- * the block keeps its proportions instead of looking squat on a tablet.
+ * The square is a minimum. Both columns grow together when the text needs more room.
  */
 @Composable
 private fun ActivatedRow(settings: TrioSettings, service: XposedService?) {
@@ -1735,24 +1783,21 @@ private fun ActivatedRow(settings: TrioSettings, service: XposedService?) {
     val module = remember(context) { readModuleInfo(context) }
 
     Row(
-        // Capped below the content column: both cells scale their height off this
-        // row's width through aspectRatio(1f), so at the full column each card
-        // would stand ~290dp tall - phone proportions are the reference, not the
-        // window.
         modifier = Modifier
             .fillMaxWidth()
             .wrapContentWidth(Alignment.CenterHorizontally)
-            .widthIn(max = 460.dp),
+            .widthIn(max = 460.dp)
+            .height(IntrinsicSize.Min),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         ActivatedCard(
             active = service != null,
             version = module.moduleVersion,
-            modifier = Modifier.weight(1f).aspectRatio(1f),
+            modifier = Modifier.weight(1f),
         )
         Column(
-            modifier = Modifier.weight(1f).aspectRatio(1f),
+            modifier = Modifier.weight(1f).fillMaxHeight(),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             StatCard(
@@ -1795,8 +1840,9 @@ private fun ActivatedCard(active: Boolean, version: String, modifier: Modifier =
         // drawn its squircle outline, and clipping to a plain rounded rectangle
         // here would square off the corners the user is looking at.
         Box(modifier = Modifier.fillMaxSize().clipToBounds()) {
+            Spacer(Modifier.fillMaxWidth().aspectRatio(1f))
             Column(
-                modifier = Modifier.fillMaxSize().padding(16.dp),
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 76.dp),
             ) {
                 Text(
                     text = stringResource(
@@ -1823,7 +1869,7 @@ private fun ActivatedCard(active: Boolean, version: String, modifier: Modifier =
             // ring-to-viewport ratio is what the eye compares, and it is easy to
             // get wrong by hand.
             Box(
-                modifier = Modifier.fillMaxSize().offset(27.dp, 31.dp),
+                modifier = Modifier.matchParentSize().offset(27.dp, 31.dp),
                 contentAlignment = Alignment.BottomEnd,
             ) {
                 Image(

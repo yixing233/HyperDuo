@@ -2,6 +2,8 @@
 <resources>
     <string name="drawing_order_title">Component order</string>
     <string name="app_name">HyperDuo</string>
+    <string name="tablet_status_preview">Status bar preview</string>
+    <string name="tablet_back">Back to list</string>
     <string name="xposed_description">Merges Wi-Fi, mobile signal and battery into a single iPhone-Duo style trio glyph in the status bar.</string>
 
 
