@@ -451,7 +451,6 @@ public final class TrioSettings {
         s.mobileTypeMode = readMobileTypeMode(p, s.trioStyle);
         s.valueCentred = readStyledBoolean(p, Prefs.KEY_VALUE_CENTRED, Prefs.DEF_VALUE_CENTRED,
                 s.trioStyle);
-        s.ringZones = Prefs.decodeLayout(readRingLayout(p, s.trioStyle));
         s.dualSim = readStyledBoolean(p, Prefs.KEY_DUAL_SIM, Prefs.DEF_DUAL_SIM, s.trioStyle);
         s.signalMode = Prefs.clamp(
                 readStyledInt(p, Prefs.KEY_SIGNAL_MODE, Prefs.DEF_SIGNAL_MODE, s.trioStyle),
@@ -462,15 +461,7 @@ public final class TrioSettings {
                 s.trioStyle);
         s.showSim2 = readStyledBoolean(p, Prefs.KEY_SHOW_SIM_2, Prefs.DEF_SHOW_SIM_2,
                 s.trioStyle);
-        // The stored layout may predate the retirement of the aggregate meter. Prefs
-        // migrates the id to SIM 1's row when it decodes, but that row also needs its
-        // switch - and the switch's default is off - so an upgrading install would see a
-        // zone that reserves room and draws nothing. Asking the RAW string (not the decoded
-        // layout, which can no longer contain the old id) keeps this to exactly those
-        // installs, and never re-enables a switch the user turned off afterwards.
-        if (Prefs.mentionsRetiredMeter(readRingLayout(p, s.trioStyle))) {
-            s.showSim1 = true;
-        }
+        s.loadSignalLayout(readRingLayout(p, s.trioStyle));
         s.dataSimOnly = p.getBoolean(Prefs.KEY_DATA_SIM_ONLY, Prefs.DEF_DATA_SIM_ONLY);
         s.perfPower = p.getBoolean(Prefs.KEY_PERF_POWER, Prefs.DEF_PERF_POWER);
         s.perfTemp = p.getBoolean(Prefs.KEY_PERF_TEMP, Prefs.DEF_PERF_TEMP);
@@ -694,6 +685,7 @@ public final class TrioSettings {
         if (style == Prefs.STYLE_CAPSULE && p.contains(Prefs.KEY_RING_LAYOUT)) {
             return p.getString(Prefs.KEY_RING_LAYOUT, Prefs.EMPTY_LAYOUT);
         }
+        if (!p.contains(Prefs.KEY_RING_SLOTS_V2) && !p.contains(Prefs.KEY_RING_SLOTS)) return null;
         return Prefs.migrateLayout(
                 packedAsString(p, Prefs.KEY_RING_SLOTS_V2),
                 packedAsString(p, Prefs.KEY_RING_SLOTS));
@@ -708,9 +700,47 @@ public final class TrioSettings {
         if (style == Prefs.STYLE_CAPSULE && bundle.containsKey(Prefs.KEY_RING_LAYOUT)) {
             return bundle.getString(Prefs.KEY_RING_LAYOUT, Prefs.EMPTY_LAYOUT);
         }
+        if (!bundle.containsKey(Prefs.KEY_RING_SLOTS_V2) && !bundle.containsKey(Prefs.KEY_RING_SLOTS)) return null;
         return Prefs.migrateLayout(
                 packedAsString(bundle, Prefs.KEY_RING_SLOTS_V2),
                 packedAsString(bundle, Prefs.KEY_RING_SLOTS));
+    }
+
+    private void loadSignalLayout(String raw) {
+        ringZones = Prefs.decodeLayout(raw);
+        // 1.6.x had no layout key. An explicitly cleared layout must stay empty.
+        if (raw == null && trioStyle == Prefs.STYLE_RING && dualSim && showMobile) {
+            ringZones[Prefs.ZONE_TOP] = new int[] { Prefs.PART_BOLT, Prefs.PART_WIFI,
+                    Prefs.PART_SIM_1 };
+            ringZones[Prefs.ZONE_CENTRE] = new int[] { Prefs.PART_VALUE, Prefs.PART_TYPE };
+            ringZones[Prefs.ZONE_BOTTOM] = new int[] { Prefs.PART_SIM_2 };
+            showSim1 = showSim2 = true;
+        } else if (Prefs.mentionsRetiredMeter(raw)) {
+            showSim1 = true;
+            if (dualSim && showMobile) enableSignalRow(Prefs.PART_SIM_2);
+        }
+    }
+
+    /** Keep explicit placement and priority. Only an unplaced card needs a new band. */
+    public void enableSignalRow(int id) {
+        if (id != Prefs.PART_SIM_1 && id != Prefs.PART_SIM_2) return;
+        showMobile = true;
+        if (id == Prefs.PART_SIM_1) showSim1 = true;
+        else showSim2 = true;
+        int target = id == Prefs.PART_SIM_1 ? Prefs.ZONE_TOP : Prefs.ZONE_BOTTOM;
+        for (int z : new int[] { Prefs.ZONE_TOP, Prefs.ZONE_BOTTOM }) {
+            for (int part : ringZones[z]) {
+                if (part == id) return;
+                if (part == Prefs.PART_SIM_1 || part == Prefs.PART_SIM_2) {
+                    target = z == Prefs.ZONE_TOP ? Prefs.ZONE_BOTTOM : Prefs.ZONE_TOP;
+                }
+            }
+        }
+        int[] old = ringZones[target];
+        int[] placed = new int[old.length + 1];
+        placed[0] = id;
+        System.arraycopy(old, 0, placed, 1, old.length);
+        ringZones[target] = placed;
     }
 
     // ------------------------------------------- per-arrangement component state
@@ -1109,7 +1139,6 @@ public final class TrioSettings {
         s.mobileTypeMode = readMobileTypeMode(bundle, s.trioStyle);
         s.valueCentred = readStyledBoolean(bundle, Prefs.KEY_VALUE_CENTRED,
                 Prefs.DEF_VALUE_CENTRED, s.trioStyle);
-        s.ringZones = Prefs.decodeLayout(readRingLayout(bundle, s.trioStyle));
         s.dualSim = readStyledBoolean(bundle, Prefs.KEY_DUAL_SIM, Prefs.DEF_DUAL_SIM,
                 s.trioStyle);
         s.signalMode = Prefs.clamp(
@@ -1121,6 +1150,7 @@ public final class TrioSettings {
                 s.trioStyle);
         s.showSim2 = readStyledBoolean(bundle, Prefs.KEY_SHOW_SIM_2, Prefs.DEF_SHOW_SIM_2,
                 s.trioStyle);
+        s.loadSignalLayout(readRingLayout(bundle, s.trioStyle));
         s.dataSimOnly = bundle.getBoolean(Prefs.KEY_DATA_SIM_ONLY, Prefs.DEF_DATA_SIM_ONLY);
         s.perfPower = bundle.getBoolean(Prefs.KEY_PERF_POWER, Prefs.DEF_PERF_POWER);
         s.perfTemp = bundle.getBoolean(Prefs.KEY_PERF_TEMP, Prefs.DEF_PERF_TEMP);

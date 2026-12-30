@@ -167,6 +167,8 @@ final class TrioState {
      * wrong draws two grey rows instead of falling back to the single row.
      */
     static volatile int[] sSlotLevels = { -1, -1 };
+    static volatile String[] sSlotTypes = { "", "" };
+    private static String lastSimNote;
 
     /** The current default-data SIM's slot, or {@code -1} when it is unknown. */
     static volatile int sDataSlot = -1;
@@ -177,6 +179,11 @@ final class TrioState {
     private static volatile String sLastTint;
     /** Next {@link SystemClock#elapsedRealtime} at which telephony may be polled. */
     private static volatile long sSimsDueAt;
+    private static volatile boolean sampledLabels;
+
+    static void prepareSignalLabels(TrioAppearance a) {
+        if (a.parallelSignal && a.combinedSignal() && !sampledLabels) sSimsDueAt = 0;
+    }
     /** How often telephony is polled. Signal strength is not a per-frame value. */
     private static final long SIMS_INTERVAL_MS = 2000L;
 
@@ -397,10 +404,12 @@ final class TrioState {
             return false;
         }
         final int[] before = sSlotLevels;
+        final String[] beforeTypes = sSlotTypes;
         final int beforeData = sDataSlot;
         sampleSims(sApplicationContext);
         final int[] after = sSlotLevels;
-        return beforeData != sDataSlot || before[0] != after[0] || before[1] != after[1];
+        return beforeData != sDataSlot || before[0] != after[0] || before[1] != after[1]
+                || !java.util.Arrays.equals(beforeTypes, sSlotTypes);
     }
 
     /**
@@ -422,13 +431,19 @@ final class TrioState {
             return;
         }
         final int[] levels = { -1, -1 };
+        final String[] types = { "", "" };
+        final boolean labels = TrioConfig.appearance().parallelSignal
+                && TrioConfig.appearance().combinedSignal();
         int dataSlot = -1;
         try {
             // The host is SystemUI. Some ROMs grant only the privileged variant.
             if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
                     != PackageManager.PERMISSION_GRANTED
                     && context.checkSelfPermission("android.permission.READ_PRIVILEGED_PHONE_STATE")
-                    != PackageManager.PERMISSION_GRANTED) return;
+                    != PackageManager.PERMISSION_GRANTED) {
+                noteSims("phone state permission denied");
+                return;
+            }
             final SubscriptionManager subs =
                     (SubscriptionManager) context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
             final TelephonyManager tel =
@@ -437,23 +452,50 @@ final class TrioState {
                 return;
             }
             final int dataSubId = SubscriptionManager.getDefaultDataSubscriptionId();
-            final List<SubscriptionInfo> infos = subs.getActiveSubscriptionInfoList();
-            if (infos != null) {
-                for (int i = 0; i < infos.size(); i++) {
-                    final SubscriptionInfo info = infos.get(i);
-                    if (info == null) {
-                        continue;
+            final int[] ids = { -1, -1 };
+            List<SubscriptionInfo> infos = null;
+            try {
+                infos = subs.getActiveSubscriptionInfoList();
+            } catch (RuntimeException ignored) {
+                // Some builds expose the slot lookup but not the full subscription list.
+            }
+            if (infos != null) for (SubscriptionInfo info : infos) {
+                if (info == null) continue;
+                int slot = info.getSimSlotIndex();
+                if (slot >= 0 && slot < SIM_SLOTS) ids[slot] = info.getSubscriptionId();
+            }
+            boolean answered = infos != null;
+            for (int slot = 0; slot < SIM_SLOTS; slot++) {
+                if (ids[slot] < 0) {
+                    try {
+                        SubscriptionInfo info = subs.getActiveSubscriptionInfoForSimSlotIndex(slot);
+                        answered = true;
+                        if (info != null && info.getSimSlotIndex() == slot) {
+                            ids[slot] = info.getSubscriptionId();
+                        }
+                    } catch (RuntimeException ignored) {
+                        // Keep the other slot usable.
                     }
-                    final int subId = info.getSubscriptionId();
-                    final int slot = info.getSimSlotIndex();
-                    if (subId == dataSubId) {
-                        dataSlot = slot;
-                    }
-                    if (slot < 0 || slot >= SIM_SLOTS) {
-                        continue;
-                    }
-                    levels[slot] = levelOf(tel, subId);
                 }
+                int id = ids[slot];
+                if (id < 0 || (slot == 1 && id == ids[0])) continue;
+                if (id == dataSubId) dataSlot = slot;
+                try {
+                    TelephonyManager perSim = tel.createForSubscriptionId(id);
+                    levels[slot] = levelOf(perSim);
+                    if (labels) types[slot] = networkLabel(perSim);
+                } catch (RuntimeException ignored) {
+                    // A missing network type must not erase a valid level.
+                }
+            }
+            if (!answered) {
+                noteSims("subscription lookup unavailable");
+                return;
+            }
+            if (TrioHooks.debugLog()) {
+                noteSims("active=" + (ids[0] >= 0) + "," + (ids[1] >= 0)
+                        + " levels=" + levels[0] + "," + levels[1] + " dataSlot=" + dataSlot
+                        + " types=" + types[0] + "," + types[1]);
             }
         } catch (SecurityException denied) {
             // The subscription service can reject a particular user or subscription.
@@ -464,8 +506,32 @@ final class TrioState {
         }
         // Publish only once the whole reading is consistent, so a frame never
         // pairs SIM 1's level with SIM 2's from a different poll.
+        sSlotTypes = types;
+        sampledLabels = labels;
         sSlotLevels = levels;
         sDataSlot = dataSlot;
+    }
+
+    private static void noteSims(String note) {
+        if (!TrioHooks.debugLog() || note.equals(lastSimNote)) return;
+        lastSimNote = note;
+        TrioHooks.log(TrioHooks.LOG_INFO, "SIM slots: " + note);
+    }
+
+    @SuppressLint("MissingPermission")
+    private static String networkLabel(TelephonyManager sim) {
+        int type = sim.getDataNetworkType();
+        if (type == TelephonyManager.NETWORK_TYPE_UNKNOWN) type = sim.getVoiceNetworkType();
+        return switch (type) {
+            case TelephonyManager.NETWORK_TYPE_NR -> "5G";
+            case TelephonyManager.NETWORK_TYPE_LTE -> "4G";
+            case TelephonyManager.NETWORK_TYPE_UMTS, TelephonyManager.NETWORK_TYPE_HSDPA,
+                    TelephonyManager.NETWORK_TYPE_HSUPA, TelephonyManager.NETWORK_TYPE_HSPA,
+                    TelephonyManager.NETWORK_TYPE_HSPAP, TelephonyManager.NETWORK_TYPE_TD_SCDMA -> "3G";
+            case TelephonyManager.NETWORK_TYPE_GPRS, TelephonyManager.NETWORK_TYPE_EDGE,
+                    TelephonyManager.NETWORK_TYPE_GSM -> "2G";
+            default -> "";
+        };
     }
 
     /**
@@ -477,9 +543,8 @@ final class TrioState {
      * while the stock bar drew a full four bars, so a dual row fed by
      * {@code getLevel()} sat one notch below the icon the single row matches.
      */
-    private static int levelOf(TelephonyManager tel, int subId) {
+    private static int levelOf(TelephonyManager perSim) {
         try {
-            final TelephonyManager perSim = tel.createForSubscriptionId(subId);
             if (perSim == null) {
                 return -1;
             }

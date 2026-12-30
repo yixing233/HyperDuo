@@ -615,6 +615,8 @@ private fun placementSummary(part: TrioSettingsPart, s: TrioSettings, a: TrioApp
             val sim1 = a.showSim1 && zoneOf(TrioZones.Part.SIM_1) != null
             val sim2 = a.showSim2 && zoneOf(TrioZones.Part.SIM_2) != null
             when {
+                a.stackedOut() && a.dataSimOnly -> stringResource(R.string.data_sim_only_title)
+                a.parallelSignal -> stringResource(R.string.parallel_signal_title)
                 a.stackedOut() -> stringResource(R.string.stacked_signal_title)
                 !a.mobile || a.signalOutOfRing -> native
                 sim1 && sim2 -> stringResource(R.string.summary_dual)

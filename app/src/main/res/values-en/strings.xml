@@ -52,7 +52,7 @@
     <string name="drawing_occupant_value">Battery number</string>
     <string name="drawing_occupant_bolt">Charging bolt</string>
     <string name="drawing_occupant_wifi">Wi-Fi arcs</string>
-    <string name="drawing_occupant_mobile">Mobile dots</string>
+    <string name="drawing_occupant_mobile">Mobile signal</string>
     <string name="drawing_occupant_sim_1">SIM 1 dots</string>
     <string name="drawing_occupant_sim_2">SIM 2 dots</string>
     <string name="drawing_occupant_type">Network type</string>
@@ -271,12 +271,13 @@
     <string name="ring_position_wifi">Wi-Fi arcs position</string>
     <string name="ring_position_mobile">Mobile signal position</string>
     <string name="signal_mode_in_ring">In the ring</string>
-    <string name="signal_mode_out_ring">Outside the ring</string>
+    <string name="signal_mode_out_ring">System icons</string>
     <string name="stacked_signal_title">Stacked signal</string>
-    <string name="stacked_signal_summary">Outside the ring, draw the module\'s own signal reading beside the battery instead of handing the icon back.</string>
-    <string name="out_signal_size_title">Stacked signal size</string>
+    <string name="parallel_signal_title">Side by side</string>
+    <string name="parallel_signal_summary">SIM 1 on the left, SIM 2 on the right. Enable labels above the bars under Network type.</string>
+    <string name="out_signal_size_title">External signal size</string>
     <string name="out_signal_size_summary">The default is 15dp and the slider covers 6–20dp.</string>
-    <string name="out_signal_margin_title">Stacked signal spacing</string>
+    <string name="out_signal_margin_title">External signal spacing</string>
     <string name="out_signal_margin_summary">The default is 2dp and the slider covers 0–16dp.</string>
     <string name="ring_position_sim_1">SIM 1 dots position</string>
     <string name="ring_position_sim_2">SIM 2 dots position</string>
@@ -309,7 +310,7 @@
     <string name="capsule_centered_title">Center items in their cells</string>
     <string name="capsule_centered_summary">A single item uses the full width. Adding a middle item centers all three cells automatically.</string>
     <string name="type_on_signal_title">Network type above signal bars</string>
-    <string name="type_on_signal_summary">When both the network type and stacked signal are outside the ring, show them in one column.</string>
+    <string name="type_on_signal_summary">Place the external network type above stacked bars or label each SIM separately in side-by-side mode.</string>
     <string name="inline_bolt_title">Charging bolt beside percentage</string>
     <string name="inline_bolt_summary">Show the bolt beside the percentage in the ring center unless another slot already shows it.</string>
     <string name="capsule_length_title">Capsule length</string>

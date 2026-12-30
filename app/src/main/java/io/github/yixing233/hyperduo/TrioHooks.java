@@ -593,6 +593,7 @@ final class TrioHooks {
         }
         ShadeMorph.reset();
         final TrioAppearance a = TrioAppearance.of(TrioConfig.get());
+        TrioState.prepareSignalLabels(a);
         final boolean enabled = a.glyph;
         final List<TrioState> hosts;
         synchronized (HOSTS) {
@@ -5120,7 +5121,7 @@ final class TrioHooks {
         }
 
         int labelHeight() {
-            return host != null && rowAppearance(host).combinedSignal() && !typeText().isEmpty()
+            return host != null && !signalLabel(rowAppearance(host), dots).isEmpty()
                     ? Math.round(getHeight() / 3f) : 0;
         }
 
@@ -5136,8 +5137,9 @@ final class TrioHooks {
             // to be asked for, and it is asked for by recolourOutRing().
             final TrioState state = stateFor(source);
             final int fg = (state != null) ? state.foreground() : 0xFFFFFFFF;
-            TrioRenderer.drawSignalColumn(canvas, getWidth(), getHeight(), bars, dots, fg, typeText(),
-                    rowAppearance(source));
+            TrioAppearance a = rowAppearance(source);
+            TrioRenderer.drawSignalColumn(canvas, getWidth(), getHeight(), bars, dots, fg,
+                    signalType(a, dots, 0), signalType(a, dots, 1), a);
         }
     }
 
@@ -5221,7 +5223,9 @@ final class TrioHooks {
         // the size slider moving - is a re-measure, so it goes back through the
         // posted path.
         if (view.bars != reading[0] || view.dots != reading[1]
-                || view.getMeasuredHeight() != signalColumnHeight(host)) {
+                || view.getMeasuredHeight() != signalColumnHeight(host, reading[1])
+                || view.getMeasuredWidth() != TrioRenderer.signalWidth(outSignalHeight(host),
+                        reading[1], rowAppearance(host))) {
             requestOutSignalSync(container);
             return;
         }
@@ -5340,11 +5344,11 @@ final class TrioHooks {
         if (reading[0] < 0) {
             reading[0] = 0;
         }
-        final int height = signalColumnHeight(host);
+        final int height = signalColumnHeight(host, reading[1]);
         if (height <= 0) {
             return;
         }
-        final int width = TrioRenderer.outSignalWidth(outSignalHeight(host));
+        final int width = TrioRenderer.signalWidth(outSignalHeight(host), reading[1], rowAppearance(host));
         if (width <= 0) {
             return;
         }
@@ -5388,8 +5392,28 @@ final class TrioHooks {
      * height at rest and at the full {@code statusBars} inset once the control
      * centre is pulled down, so a size derived from the row grew with the shade.
      */
-    private static int signalColumnHeight(View host) {
-        return TrioRenderer.signalColumnHeight(outSignalHeight(host), typeText(), rowAppearance(host));
+    private static String signalType(TrioAppearance a, int second, int column) {
+        if (!a.combinedSignal()) return "";
+        if (!a.parallelSignal) return column == 0 ? typeText() : "";
+        int slot = column;
+        if (second < 0) {
+            if (column != 0) return "";
+            int[] levels = TrioState.sSlotLevels;
+            int data = TrioState.sDataSlot;
+            slot = a.dataSimOnly && data >= 0 && data < levels.length ? data
+                    : levels[0] >= 0 ? 0 : 1;
+        }
+        return a.visibleType(TrioState.sSlotTypes[slot], TrioState.sWifiPresent);
+    }
+
+    private static String signalLabel(TrioAppearance a, int second) {
+        String first = signalType(a, second, 0);
+        return first.isEmpty() ? signalType(a, second, 1) : first;
+    }
+
+    private static int signalColumnHeight(View host, int second) {
+        TrioAppearance a = rowAppearance(host);
+        return TrioRenderer.signalColumnHeight(outSignalHeight(host), signalLabel(a, second), a);
     }
 
     private static int outSignalHeight(View host) {

@@ -269,6 +269,7 @@ public final class Prefs {
     public static final int ZONE_COUNT = 5;
     public static final int ZONE_MIDDLE = 4;
 
+    public static final int ZONE_TOP = 0;
 
     /** The middle band, in the order {@link #ZONE_COUNT} stores them. */
     public static final int ZONE_CENTRE = 1;
@@ -1336,6 +1337,8 @@ public final class Prefs {
      * itself is then drawn by the system, outside this module's glyph.
      */
     public static final int SIGNAL_OUT_RING = 1;
+    /** Two independent signal columns in physical slot order, outside the glyph. */
+    public static final int SIGNAL_PARALLEL = 2;
     /**
      * Inside the glyph, for every install that has never chosen: the shipped look
      * keeps the level dots in the ring's lower opening.
@@ -1778,7 +1781,7 @@ public final class Prefs {
     public static final int MAX_TRIO_STYLE = STYLE_CAPSULE;
 
     public static final int MIN_SIGNAL_MODE = SIGNAL_IN_RING;
-    public static final int MAX_SIGNAL_MODE = SIGNAL_OUT_RING;
+    public static final int MAX_SIGNAL_MODE = SIGNAL_PARALLEL;
 
     static int clamp(int value, int min, int max) {
         return value < min ? min : (value > max ? max : value);

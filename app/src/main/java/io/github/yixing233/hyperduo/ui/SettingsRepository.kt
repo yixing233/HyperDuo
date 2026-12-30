@@ -86,12 +86,13 @@ class SettingsRepository(context: Context) {
         e.putBoolean(k, value) }
     fun setDualSim(value: Boolean) = writeStyled(style(), Prefs.KEY_DUAL_SIM) { e, k ->
         e.putBoolean(k, value) }
-    /** SIM 1's own row of dots, placed as a component - see [Prefs.KEY_SHOW_SIM_1]. */
-    fun setShowSim1(value: Boolean) = writeStyled(style(), Prefs.KEY_SHOW_SIM_1) { e, k ->
-        e.putBoolean(k, value) }
-    /** SIM 2's own row of dots, placed as a component - see [Prefs.KEY_SHOW_SIM_2]. */
-    fun setShowSim2(value: Boolean) = writeStyled(style(), Prefs.KEY_SHOW_SIM_2) { e, k ->
-        e.putBoolean(k, value) }
+    fun setSignalRow(id: Int, enabled: Boolean) {
+        val next = TrioSettings.from(preferences(), density)
+        if (enabled) next.enableSignalRow(id)
+        else if (id == Prefs.PART_SIM_1) next.showSim1 = false
+        else next.showSim2 = false
+        applyRingAssignment(next)
+    }
     fun setValueCentred(value: Boolean) = writeStyled(style(), Prefs.KEY_VALUE_CENTRED) { e, k ->
         e.putBoolean(k, value) }
     /** 0 = hidden, 1 = inside the ring, 2 = outside it. */
@@ -221,13 +222,16 @@ class SettingsRepository(context: Context) {
         }
     }
 
-    /** 0 = the signal readings stay inside the ring, 1 = they go back to the system (环外). */
-    fun setSignalMode(value: Int) = writeStyled(style(), Prefs.KEY_SIGNAL_MODE) { e, k ->
-        e.putInt(k, value.coerceIn(Prefs.MIN_SIGNAL_MODE, Prefs.MAX_SIGNAL_MODE)) }
-
-    /** Out of ring, draw the module's own reading rather than handing the icon back. */
-    fun setStackedSignal(value: Boolean) = writeStyled(style(), Prefs.KEY_STACKED_SIGNAL) { e, k ->
-        e.putBoolean(k, value) }
+    fun setSignalMode(value: Int, stacked: Boolean) {
+        val style = style()
+        val write: (SharedPreferences.Editor) -> Unit = { editor ->
+            editor.putInt(Prefs.styledKey(Prefs.KEY_SIGNAL_MODE, style), value)
+            editor.putBoolean(Prefs.styledKey(Prefs.KEY_STACKED_SIGNAL, style), stacked)
+        }
+        preferences().edit(commit = true) { write(this) }
+        push(write)
+        notifyModule()
+    }
 
     fun setDataSimOnly(value: Boolean) = writeBoolean(Prefs.KEY_DATA_SIM_ONLY, value)
 

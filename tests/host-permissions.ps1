@@ -39,23 +39,46 @@ class HostPermissions {
         }
     }
     static class ConnectivityManager {}
-    static class TelephonyManager {}
-    static class SubscriptionInfo {
-        int getSubscriptionId() { return 12; }
-        int getSimSlotIndex() { return 1; }
+    static class TrioHooks { static boolean debugLog() { return false; } }
+    static class TrioConfig {
+        static TrioConfig appearance() { return new TrioConfig(); }
+        boolean parallelSignal = true;
+        boolean combinedSignal() { return true; }
+    }
+    static class TelephonyManager {
+        int id;
+        TelephonyManager createForSubscriptionId(int sub) {
+            TelephonyManager sim = new TelephonyManager();
+            sim.id = sub;
+            return sim;
+        }
+    }
+    record SubscriptionInfo(int slot, int id) {
+        int getSubscriptionId() { return id; }
+        int getSimSlotIndex() { return slot; }
     }
     static class SubscriptionManager {
-        static boolean rejected;
+        static boolean rejected, fallback, reversed;
         static int getDefaultDataSubscriptionId() { return 12; }
         List<SubscriptionInfo> getActiveSubscriptionInfoList() {
             if (rejected) throw new SecurityException();
-            return List.of(new SubscriptionInfo());
+            if (reversed) return List.of(new SubscriptionInfo(1, 12), new SubscriptionInfo(0, 93));
+            return List.of(new SubscriptionInfo(1, 12));
+        }
+        SubscriptionInfo getActiveSubscriptionInfoForSimSlotIndex(int slot) {
+            if (fallback) return new SubscriptionInfo(slot, slot == 0 ? 93 : 12);
+            if (rejected) throw new SecurityException();
+            return null;
         }
     }
     static final int SIM_SLOTS = 2;
     static int[] sSlotLevels = { 3, 2 };
     static int sDataSlot = 0;
-    static int levelOf(TelephonyManager tel, int id) { return 4; }
+    static boolean sampledLabels;
+    static String[] sSlotTypes;
+    static void noteSims(String note) {}
+    static int levelOf(TelephonyManager tel) { return tel.id == 12 ? 4 : 1; }
+    static String networkLabel(TelephonyManager tel) { return tel.id == 12 ? "5G" : "4G"; }
     $(Get-HostMethod TrioState 'private static void sampleSims(Context context)')
     $(Get-HostMethod WifiPresence 'private static ConnectivityManager connectivityForHost(Context context)')
 
@@ -78,7 +101,17 @@ class HostPermissions {
             if (sDataSlot != 1 || sSlotLevels[1] != 4 || sSlotLevels[0] != -1)
                 throw new AssertionError("valid subscription with " + permission);
         }
-        System.out.println("PASS: SystemUI network and phone grants, denial and recovery");
+        for (int i = 0; i < 3; i++) {
+            SubscriptionManager.reversed = i == 0;
+            SubscriptionManager.fallback = i != 0;
+            SubscriptionManager.rejected = i == 2;
+            sSlotLevels = new int[]{-1,-1};
+            sampleSims(c);
+            if (sDataSlot != 1 || sSlotLevels[0] != 1 || sSlotLevels[1] != 4
+                    || !"4G".equals(sSlotTypes[0]) || !"5G".equals(sSlotTypes[1]))
+                throw new AssertionError("physical slots, per-SIM labels and recovery " + i);
+        }
+        System.out.println("PASS: host permissions, SIM slot lookup, independent levels and labels");
     }
 }
 "@

@@ -46,11 +46,13 @@ public final class RingSlotsTest {
     static int[] zone(TrioSettings s, int z) { return s.ringZones[z]; }
     public static void main(String[] args) throws Exception {
         defaults(); encoding(); placement(); priority(); ownership(); lowPriority();
+        dualSignal();
         System.out.println("PASS: " + checks + " placement and ownership assertions");
         if (args.length == 0 || !"--logic-only".equals(args[0])) {
             pixels();
             inlineCharge();
             signalColumn();
+            parallelSignal();
             valueSizes();
             largerReadings();
             capsuleOutline();
@@ -482,6 +484,81 @@ public final class RingSlotsTest {
         draw.invoke(null, c, level, false, 3, 4, new int[] {2, 4}, "5GA", 0xffff0000,
                 0xffffffff, TrioAppearance.of(s), r, null);
         g.dispose(); return image;
+    }
+
+    static void dualSignal() {
+        Bundle legacy = new Bundle();
+        legacy.putBoolean(Prefs.KEY_DUAL_SIM, true);
+        legacy.putBoolean(Prefs.KEY_ENABLED, true);
+        // The manager reads the full legacy snapshot and sends a normalized patch.
+        android.content.SharedPreferences prefs = new android.content.SharedPreferences() {
+            public boolean contains(String k) { return legacy.containsKey(k); }
+            public boolean getBoolean(String k, boolean d) { return legacy.getBoolean(k, d); }
+            public int getInt(String k, int d) { return legacy.getInt(k, d); }
+            public String getString(String k, String d) { return legacy.getString(k, d); }
+            public Editor edit() { throw new AssertionError("migration must be read-only"); }
+        };
+        TrioSettings s = TrioSettings.fromBundle(TrioSettings.from(prefs, 3f).toBundle(), base());
+        TrioAppearance.Ring frame = TrioAppearance.of(s).ring(70, false, -1, "5G", 2);
+        ok(frame.parts[0] == Prefs.PART_SIM_1 && frame.parts[1] == Prefs.PART_VALUE
+                && frame.parts[2] == Prefs.PART_SIM_2, "1.6 dual switch without layout");
+        legacy.putString(Prefs.KEY_RING_LAYOUT, Prefs.EMPTY_LAYOUT);
+        s = TrioSettings.fromBundle(legacy);
+        ok(!TrioAppearance.of(s).drawsAnySimRow()
+                && !TrioAppearance.of(TrioSettings.from(prefs, 3f)).drawsAnySimRow(),
+                "explicit empty layout stays empty");
+        legacy.putString(Prefs.KEY_RING_LAYOUT, "1|3|2");
+        s = TrioSettings.fromBundle(legacy);
+        ok(s.showSim1 && s.showSim2 && s.ringZones[2][0] == Prefs.PART_SIM_1
+                && s.ringZones[0][0] == Prefs.PART_SIM_2 && s.ringZones[0][1] == Prefs.PART_WIFI,
+                "old aggregate and dual switch keep other candidates");
+        s = base();
+        s.showMobile = false;
+        s.enableSignalRow(Prefs.PART_SIM_2);
+        s.enableSignalRow(Prefs.PART_SIM_1);
+        s.enableSignalRow(Prefs.PART_SIM_2);
+        ok(s.showMobile && s.ringZones[0].length == 1 && s.ringZones[2].length == 1
+                && s.ringZones[0][0] == Prefs.PART_SIM_1 && s.ringZones[2][0] == Prefs.PART_SIM_2,
+                "switch assigns an unplaced card once");
+        s.ringZones[0] = new int[] { Prefs.PART_TYPE, Prefs.PART_SIM_1 };
+        s.showSim1 = false;
+        s.enableSignalRow(Prefs.PART_SIM_1);
+        ok(s.showSim1 && s.ringZones[0][0] == Prefs.PART_TYPE, "honor explicit priority on re-enable");
+        int[] reading = new int[2];
+        TrioRenderer.outSignalLevels(true, 2, new int[] {4, -1}, 1, reading);
+        ok(reading[0] == 2 && reading[1] < 0, "do not substitute the other SIM for the data SIM");
+        TrioRenderer.outSignalLevels(false, 2, new int[] {-1, 0}, 1, reading);
+        ok(reading[0] == 0 && reading[1] < 0, "zero bars still means a present SIM");
+    }
+
+    static void parallelSignal() {
+        for (int style : new int[] { Prefs.STYLE_RING, Prefs.STYLE_CAPSULE }) {
+            TrioSettings s = base();
+            s.trioStyle = style;
+            s.signalMode = Prefs.SIGNAL_PARALLEL;
+            s.mobileTypeMode = Prefs.MOBILE_TYPE_OUT_RING;
+            s.typeOnSignal = s.shadeNative = true;
+            TrioAppearance a = TrioAppearance.of(TrioSettings.fromBundle(s.toBundle(), base()));
+            ok(a.parallelSignal && a.combinedSignal() && a.stackedOut(), "parallel round trip");
+            ok(!a.forControlCenter(s).parallelSignal, "native header remains stacked");
+            int h = 100, w = TrioRenderer.outSignalWidth(h);
+            int pair = TrioRenderer.signalWidth(h, 4, a);
+            ok(pair > w * 2 && TrioRenderer.signalWidth(h, -1, a) == w, "release second column");
+            BufferedImage both = new BufferedImage(pair, 150, BufferedImage.TYPE_INT_ARGB);
+            Graphics2D g = both.createGraphics();
+            TrioRenderer.drawSignalColumn(new Canvas(g), pair, 150, 1, 4, -1, "4G", "5G", a);
+            g.dispose();
+            for (int i = 0; i < 2; i++) {
+                BufferedImage single = new BufferedImage(w, 150, BufferedImage.TYPE_INT_ARGB);
+                g = single.createGraphics();
+                TrioRenderer.drawSignalColumn(new Canvas(g), w, 150, i == 0 ? 1 : 4, -1,
+                        -1, i == 0 ? "4G" : "5G", a);
+                g.dispose();
+                int x0 = i == 0 ? 0 : pair - w;
+                ok(Arrays.equals(both.getRGB(x0, 0, w, 150, null, 0, w),
+                        single.getRGB(0, 0, w, 150, null, 0, w)), "independent SIM pixels " + i);
+            }
+        }
     }
 
     static void signalColumn() {

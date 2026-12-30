@@ -598,7 +598,7 @@ public final class TrioPreviewView extends View {
         final int signalHeight = TrioRenderer.outSignalHeight(a.outSignalSize, density);
         final String type = a.visibleType(mobileType, wifiLevel >= 0);
         final int hostHeight = TrioRenderer.signalColumnHeight(signalHeight, type, a);
-        final int hostWidth = TrioRenderer.outSignalWidth(signalHeight);
+        final int hostWidth = TrioRenderer.signalWidth(signalHeight, reading[1], a);
         if (hostWidth <= 0) {
             return;
         }
@@ -620,7 +620,8 @@ public final class TrioPreviewView extends View {
 
         final int save = canvas.save();
         canvas.translate(left, top);
-        TrioRenderer.drawSignalColumn(canvas, drawW, drawH, reading[0], reading[1], foreground, type, a);
+        TrioRenderer.drawSignalColumn(canvas, drawW, drawH, reading[0], reading[1], foreground,
+                type, type.isEmpty() ? "" : "4G", a);
         canvas.restoreToCount(save);
     }
 }

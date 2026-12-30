@@ -57,14 +57,6 @@ internal enum class ContentControl(val owner: TrioSettingsPart) {
      */
     Mobile(TrioSettingsPart.Mobile),
     DataSim(TrioSettingsPart.Mobile),
-    /**
-     * The out-of-ring rendering: the module's own stacked reading, or MIUI's icon.
-     *
-     * <p>Owned by the signal card rather than being a piece of its own, because it is a
-     * property of where the signal is drawn, not a third reading. It sits directly under
-     * the position row it depends on.
-     */
-    Stacked(TrioSettingsPart.Mobile),
     Sim1(TrioSettingsPart.Mobile),
     Sim2(TrioSettingsPart.Mobile),
     Value(TrioSettingsPart.Value),
@@ -135,19 +127,24 @@ internal fun ContentControlRow(
     // with no way to move the signal out of the glyph at all - the switch simply was not
     // drawn, so "outside" was unreachable in those two styles.
     if (control == ContentControl.Mobile) {
-        // The signal is the one piece with a two-way position of its own. Drawn above the
-        // switches, so "where does it go" is answered before "is it on".
         SignalPositionControl(settings, update)
     }
     // The per-card slot rows exist wherever the arrangement has bands to put a row in: the
     // ring's two openings and the capsule's. Both draw the row as beads/lines in a band, so
     // both can move it. The rectangle cannot - its columns are derived from the mobile switch
     // - so a slot row there would offer a choice that does not exist.
-    if (control == ContentControl.Sim1 && a.slotted) {
-        SignalCardPositionControl(TrioZones.Part.SIM_1, settings, update, enabled = signalInsideRing(a))
-    }
-    if (control == ContentControl.Sim2 && a.slotted) {
-        SignalCardPositionControl(TrioZones.Part.SIM_2, settings, update, enabled = signalInsideRing(a))
+    if (control == ContentControl.Sim1 || control == ContentControl.Sim2) {
+        if (!a.slotted || a.signalOutOfRing) return
+        val first = control == ContentControl.Sim1
+        val part = if (first) TrioZones.Part.SIM_1 else TrioZones.Part.SIM_2
+        SignalCardPositionControl(part, settings, update)
+        ContentToggle(
+            checked = if (first) a.drawsSim1() else a.drawsSim2(),
+            title = if (first) R.string.show_sim_1_title else R.string.show_sim_2_title,
+            summaryRes = null,
+            dependencies = master,
+        ) { value -> update { it.setSignalRow(TrioZones.encodePart(part), value) } }
+        return
     }
     when (control) {
         ContentControl.Enabled -> ContentToggle(settings.enabled, R.string.master_title,
@@ -174,33 +171,7 @@ internal fun ContentControlRow(
                 master) { index -> update { it.setTrioStyle(styles[index]) } }
         }
         ContentControl.Wifi -> Unit // Handled above by WifiPositionControl, which returns.
-        // The aggregate meter's own switch is gone with the aggregate meter: the signal
-        // is now always the two cards' rows, so "show mobile dots" would be a second
-        // name for something the cards already decide.
-        ContentControl.Mobile -> Unit
-        // Draw the module's own reading beside the battery instead of handing the icon
-        // back. Only meaningful out of ring, and gated on the position row rather than on
-        // its own value - a row that switches itself off could never be switched back on.
-        ContentControl.Stacked -> ContentToggle(
-            checked = a.stackedSignal,
-            title = R.string.stacked_signal_title,
-            summaryRes = R.string.stacked_signal_summary,
-            dependencies = master + (a.signalOutOfRing to R.string.ring_position_mobile),
-        ) { value -> update { it.setStackedSignal(value) } }
-        ContentControl.Sim1 -> ContentToggle(
-            checked = a.showSim1,
-            title = R.string.show_sim_1_title,
-            summaryRes = null,
-            dependencies = master + (a.mobile to R.string.show_mobile_title) +
-                (signalInsideRing(a) to R.string.ring_position_mobile),
-        ) { value -> update { it.setShowSim1(value) } }
-        ContentControl.Sim2 -> ContentToggle(
-            checked = a.showSim2,
-            title = R.string.show_sim_2_title,
-            summaryRes = null,
-            dependencies = master + (a.mobile to R.string.show_mobile_title) +
-                (signalInsideRing(a) to R.string.ring_position_mobile),
-        ) { value -> update { it.setShowSim2(value) } }
+        ContentControl.Mobile, ContentControl.Sim1, ContentControl.Sim2 -> Unit
         ContentControl.Value -> ContentToggle(a.value, R.string.show_value_title,
             null,
             master) { value -> update { it.setShowValue(value) } }
@@ -218,14 +189,10 @@ internal fun ContentControlRow(
             R.string.charging_shows_value_summary, master) { value ->
                 update { it.setChargingShowsValue(value) }
             }
-        // The signal's position is no longer a switch: a card placed in a third is drawn
-        // there, and a card that is not placed hands the reading back to MIUI. There is no
-        // third state to choose between, so the old row is gone.
-        ContentControl.DataSim -> ContentToggle(a.dataSimOnly, R.string.data_sim_only_title,
-            null, master) { value -> update { it.setDataSimOnly(value) } }
-        // No bolt switch: a charger always reports itself, and where it does so is decided by
-        // placing the bolt in the layout like any other piece. A row here would be a second
-        // answer to the same question, able to contradict the list it describes.
+        ContentControl.DataSim -> if (a.stackedOut()) {
+            ContentToggle(a.dataSimOnly, R.string.data_sim_only_title,
+                null, master) { value -> update { it.setDataSimOnly(value) } }
+        }
         ContentControl.Bolt -> if (a.ring) {
             ContentToggle(a.inlineBolt, R.string.inline_bolt_title, R.string.inline_bolt_summary,
                 master) { value -> update { it.setInlineBolt(value) } }
@@ -256,42 +223,34 @@ internal fun ContentControlRow(
     }
 }
 
-/**
- * The signal's own two-way position: in the ring, or back to the system.
- *
- * <p>This is the one position row that is not a slot list, because the signal is the one
- * piece drawn from per-card rows rather than from a single slot. "Outside the ring" here
- * means exactly what "return it to the system" means on every other row - the glyph draws
- * nothing and MIUI keeps its icon - so it is labelled 环外 to match where the reading then
- * appears.
- */
 @Composable
 private fun SignalPositionControl(
     settings: TrioSettings,
     update: ((SettingsRepository) -> Unit) -> Unit,
 ) {
-    val outside = settings.signalMode == Prefs.SIGNAL_OUT_RING
+    val selected = when {
+        settings.signalMode == Prefs.SIGNAL_PARALLEL -> 3
+        settings.signalMode == Prefs.SIGNAL_IN_RING -> 0
+        settings.stackedSignal -> 2
+        else -> 1
+    }
     ContentChoice(
-        selected = if (outside) 1 else 0,
+        selected = selected,
         title = R.string.ring_position_mobile,
-        summaryRes = null,
-        options = listOf(R.string.signal_mode_in_ring, R.string.signal_mode_out_ring),
+        summaryRes = if (selected == 3) R.string.parallel_signal_summary else null,
+        options = listOf(R.string.signal_mode_in_ring, R.string.signal_mode_out_ring,
+            R.string.stacked_signal_title, R.string.parallel_signal_title),
         dependencies = listOf(settings.enabled to R.string.master_title),
         onChange = { value ->
-            update { it.setSignalMode(if (value == 1) Prefs.SIGNAL_OUT_RING else Prefs.SIGNAL_IN_RING) }
+            val mode = when (value) {
+                0 -> Prefs.SIGNAL_IN_RING
+                3 -> Prefs.SIGNAL_PARALLEL
+                else -> Prefs.SIGNAL_OUT_RING
+            }
+            update { it.setSignalMode(mode, value == 2) }
         },
     )
 }
-
-/**
- * Whether the signal is drawn inside the glyph, which is what enables the per-card rows.
- *
- * <p>Covers the capsule as well as the ring: both draw the rows in a band, so both can place
- * them. The rectangle cannot, and [TrioAppearance.slotted] is what the callers gate on, so
- * this only has to answer the shared part.
- */
-private fun signalInsideRing(a: TrioAppearance): Boolean =
-    a.mobile && a.slotted && !a.signalOutOfRing
 
 /**
  * One card's third, with the thirds the other card holds disabled.
@@ -311,7 +270,6 @@ private fun SignalCardPositionControl(
     part: TrioZones.Part,
     settings: TrioSettings,
     update: ((SettingsRepository) -> Unit) -> Unit,
-    enabled: Boolean,
 ) {
     val id = TrioZones.encodePart(part)
     val twin = if (part == TrioZones.Part.SIM_1) TrioZones.Part.SIM_2 else TrioZones.Part.SIM_1
@@ -333,7 +291,6 @@ private fun SignalCardPositionControl(
         options = listOf(R.string.ring_position_native, R.string.drawing_hint_top,
             R.string.drawing_hint_centre, R.string.drawing_hint_bottom),
         dependencies = listOf(settings.enabled to R.string.master_title),
-        enabled = enabled,
         blockedIndices = blocked,
         onChange = { value ->
             val slots = placementZones(settings.trioStyle == Prefs.STYLE_CAPSULE)

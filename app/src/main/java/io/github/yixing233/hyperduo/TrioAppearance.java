@@ -102,6 +102,7 @@ public final class TrioAppearance {
      * the predicate everything should ask.
      */
     public final boolean stackedSignal;
+    public final boolean parallelSignal;
     /**
      * The user wants a <em>second</em> row of level dots while the glyph has
      * neither Wi-Fi ink nor a charger to report - see {@link #dualReading}.
@@ -287,8 +288,9 @@ public final class TrioAppearance {
         glyph = c.enabled;
         wifi = c.showWifi;
         mobile = c.showMobile;
-        signalOutOfRing = c.signalMode == Prefs.SIGNAL_OUT_RING;
-        stackedSignal = c.stackedSignal;
+        parallelSignal = c.signalMode == Prefs.SIGNAL_PARALLEL;
+        signalOutOfRing = parallelSignal || c.signalMode == Prefs.SIGNAL_OUT_RING;
+        stackedSignal = c.stackedSignal || parallelSignal;
         dualSim = c.dualSim;
         showSim1 = c.showSim1;
         showSim2 = c.showSim2;

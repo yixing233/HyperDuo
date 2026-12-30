@@ -1474,9 +1474,9 @@ final class TrioRenderer {
         int dots = -1;
         if (dataSimOnly) {
             bars = firstAnswered;
-            if (dataSlot == 0 && slot0 >= 0) {
+            if (dataSlot == 0) {
                 bars = slot0;
-            } else if (dataSlot == 1 && slot1 >= 0) {
+            } else if (dataSlot == 1) {
                 bars = slot1;
             }
         } else if (slot0 >= 0 && slot1 >= 0) {
@@ -1539,16 +1539,43 @@ final class TrioRenderer {
     /** A single measured view keeps the label and both SIM rows together in the strip. */
     static void drawSignalColumn(Canvas c, int width, int height, int bars, int dots, int fg,
                                  String type, TrioAppearance a) {
-        if (!a.combinedSignal() || type == null || type.isEmpty()) {
+        drawSignalColumn(c, width, height, bars, dots, fg, type, "", a);
+    }
+
+    static int signalWidth(int height, int second, TrioAppearance a) {
+        int single = outSignalWidth(height);
+        return a.parallelSignal && second >= 0 ? Math.round(single * 2.2f) : single;
+    }
+
+    static void drawSignalColumn(Canvas c, int width, int height, int bars, int dots, int fg,
+                                 String first, String second, TrioAppearance a) {
+        boolean pair = a.parallelSignal && dots >= 0;
+        boolean label = a.combinedSignal() && ((first != null && !first.isEmpty())
+                || (pair && second != null && !second.isEmpty()));
+        int column = pair ? Math.round(width / 2.2f) : width;
+        drawColumn(c, column, height, bars, pair ? -1 : dots, fg, first, label, a);
+        if (pair) {
+            int save = c.save();
+            c.translate(width - column, 0);
+            drawColumn(c, column, height, dots, -1, fg, second, label, a);
+            c.restoreToCount(save);
+        }
+    }
+
+    private static void drawColumn(Canvas c, int width, int height, int bars, int dots, int fg,
+                                   String type, boolean label, TrioAppearance a) {
+        if (!label) {
             drawOutSignal(c, width, height, bars, dots, fg, a);
             return;
         }
         final int labelHeight = Math.round(height / 3f);
-        applyWeight(a.typeWeight);
-        final float size = fitSize(type, Math.min(labelHeight, height * a.outTypeSize
-                / (1.5f * a.outSignalSize)), width, a.typeSuffixScale);
-        drawType(c, type, width / 2f, inkCentredBaseline(type, size, labelHeight * 0.45f),
-                size, fg, a);
+        if (type != null && !type.isEmpty()) {
+            applyWeight(a.typeWeight);
+            final float size = fitSize(type, Math.min(labelHeight, height * a.outTypeSize
+                    / (1.5f * a.outSignalSize)), width, a.typeSuffixScale);
+            drawType(c, type, width / 2f, inkCentredBaseline(type, size, labelHeight * 0.45f),
+                    size, fg, a);
+        }
         final int save = c.save();
         c.translate(0f, labelHeight);
         drawOutSignal(c, width, height - labelHeight, bars, dots, fg, a);

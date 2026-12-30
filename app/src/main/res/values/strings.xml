@@ -36,12 +36,13 @@
     <string name="ring_position_wifi">Wi-Fi 弧形的位置</string>
     <string name="ring_position_mobile">移动信号的位置</string>
     <string name="signal_mode_in_ring">环内</string>
-    <string name="signal_mode_out_ring">环外</string>
+    <string name="signal_mode_out_ring">系统图标</string>
     <string name="stacked_signal_title">堆叠信号</string>
-    <string name="stacked_signal_summary">环外时由模块在电池旁自己画一组信号读数，不再交回系统图标。</string>
-    <string name="out_signal_size_title">堆叠信号大小</string>
+    <string name="parallel_signal_title">双卡并排</string>
+    <string name="parallel_signal_summary">环外左侧为卡一，右侧为卡二。可在网络类型中开启每张卡的顶部标识。</string>
+    <string name="out_signal_size_title">环外信号大小</string>
     <string name="out_signal_size_summary">默认 15dp，可调 6–20dp。</string>
-    <string name="out_signal_margin_title">堆叠信号间距</string>
+    <string name="out_signal_margin_title">环外信号间距</string>
     <string name="out_signal_margin_summary">默认 2dp，可调 0–16dp。</string>
     <string name="ring_position_sim_1">卡一信号点的位置</string>
     <string name="ring_position_sim_2">卡二信号点的位置</string>
@@ -89,7 +90,7 @@
     <string name="drawing_occupant_value">电量数字</string>
     <string name="drawing_occupant_bolt">充电闪电</string>
     <string name="drawing_occupant_wifi">Wi-Fi 弧</string>
-    <string name="drawing_occupant_mobile">移动信号点</string>
+    <string name="drawing_occupant_mobile">移动信号</string>
     <string name="drawing_occupant_type">网络类型</string>
     <string name="drawing_master_off">仅显示预览，状态栏沿用系统样式</string>
     <string name="drawing_settings_title">「%1$s」的设置</string>
@@ -308,7 +309,7 @@
     <string name="capsule_centered_title">格内居中</string>
     <string name="capsule_centered_summary">单项在胶囊内居中，双项在各自格内居中。添加中部组件后自动按三格居中。</string>
     <string name="type_on_signal_title">网络类型显示在信号上方</string>
-    <string name="type_on_signal_summary">网络类型和信号都设为环外并开启堆叠信号时，合并为一列。</string>
+    <string name="type_on_signal_summary">网络类型设为环外时，显示在堆叠信号上方。双卡并排时分别显示各自的网络类型。</string>
     <string name="inline_bolt_title">闪电紧跟电量数字</string>
     <string name="inline_bolt_summary">充电时，在圆环中部电量数字旁显示闪电。其他位置已有闪电时不重复显示。</string>
     <string name="capsule_length_title">胶囊长度</string>
