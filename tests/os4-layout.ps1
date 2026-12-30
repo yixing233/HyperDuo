@@ -134,6 +134,21 @@ final class TrioHooks {
  static final Map<View,int[]> OUT_PAD_SAVED=new WeakHashMap<>();
  static final Map<View,Boolean> OUT_RESERVE_PENDING=new WeakHashMap<>();
  static final Field sStatusIconField=Refl.field(ViewGroup.class,"mStatusIcon");
+ static final Class<?> sIconContainerClass=Os4LayoutTest.Icons.class;
+ static void testLegacyRow(){
+  ViewGroup row=new ViewGroup();
+  View icons=new Os4LayoutTest.Icons();
+  row.children=new View[]{new View(),icons};
+  Os4LayoutTest.ok("legacy direct icon sibling",iconContainerIn(row)==icons);
+  row.children=new View[]{icons,new Os4LayoutTest.Icons()};
+  Os4LayoutTest.ok("ambiguous siblings are skipped",iconContainerIn(row)==null);
+  row.mStatusIcon=icons;
+  Os4LayoutTest.ok("declared field has priority",iconContainerIn(row)==icons);
+  row.mStatusIcon=null;
+  ViewGroup wrapper=new ViewGroup();
+  wrapper.children=row.children;row.children=new View[]{wrapper};
+  Os4LayoutTest.ok("do not borrow another header",iconContainerIn(row)==null);
+ }
  static class OutSignalView extends View {}
  static class OutTypeLabel extends View {}
  static class PerfLabel extends View {int stable;String getText(){return "1.4W";}}
@@ -317,6 +332,7 @@ public class Os4LayoutTest {
   }
  }
  public static void main(String[] args){
+  TrioHooks.testLegacyRow();
   TrioHooks.testColdHeader();
   ShadeMorph.test();
   TrioHooks.testMeter(row());

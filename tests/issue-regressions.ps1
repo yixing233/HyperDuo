@@ -183,6 +183,7 @@ final class TrioState {
  static String sMobileType=""; static int[] sSlotLevels={-1,-1}; static int nextLevel=2,polls;
  static long sSimsDueAt; static final long SIMS_INTERVAL_MS=2000; static final int SIM_SLOTS=2,DEFAULT_FOREGROUND=0xFF000000;
  static Object sApplicationContext;
+ static boolean needsTelephonyType(){return false;}
  static void ensureFields(Class<?> c){} static void resolvePending(Object r){} static Object resourcesOf(View v){return null;}
  static void sampleSims(Object c){polls++;sSlotLevels=new int[]{nextLevel,-1};}
  void noteTint(int ink){} boolean nightMode(){return false;}

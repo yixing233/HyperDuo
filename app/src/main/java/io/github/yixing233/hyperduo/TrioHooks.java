@@ -165,7 +165,8 @@ final class TrioHooks {
     private static boolean inControlCenter(Object view) {
         // Only the dedicated header. Keyguard shares NotificationShadeWindowView.
         for (Object v = view; v instanceof View; v = ((View) v).getParent()) {
-            if (v.getClass().getName().endsWith(".ControlCenterHeaderView")) return true;
+            String name = v.getClass().getName();
+            if (name.endsWith(".ControlCenterHeaderView") || name.endsWith(".ControlCenterStatusBar")) return true;
         }
         return false;
     }
@@ -411,10 +412,7 @@ final class TrioHooks {
     private static volatile Method sUpdateChargeAndTextField;
     /** {@code MiuiBatteryMeterView.onBatteryStyleChanged(int)}, resolved once. */
     private static volatile Method sStyleChangedField;
-    /** {@code MiuiBatteryMeterView.mBatteryChargingView}, resolved once. */
-    private static volatile Field sChargingViewField;
-    /** {@code MiuiBatteryMeterView.mBatteryPercentContainer}, resolved once. */
-    private static volatile Field sPercentContainerField;
+    private static final Map<Object, Integer> LEGACY_STYLES = new WeakHashMap<>();
     /**
      * {@code MiuiBatteryMeterView.mBatteryStyle}, resolved once.
      *
@@ -778,7 +776,8 @@ final class TrioHooks {
                     }
                     // Let MIUI decide whether the released children belong on screen.
                     // A visibility flip alone does not restore their measurement or style.
-                    Refl.invoke(sUpdateChargeAndTextField, meter);
+                    if (sUpdateChargeAndTextField != null) Refl.invoke(sUpdateChargeAndTextField, meter);
+                    else meter.requestLayout();
                 }
             });
         }
@@ -807,7 +806,8 @@ final class TrioHooks {
     }
 
     private static void reapplyStyle(View meter) {
-        final Object style = Refl.get(sStoreRealStyleField, meter);
+        final Object style = sStoreRealStyleField == null ? LEGACY_STYLES.get(meter)
+                : Refl.get(sStoreRealStyleField, meter);
         if (style instanceof Number) {
             Refl.invokeArgs(sStyleChangedField, meter,
                     new Object[]{Integer.valueOf(((Number) style).intValue())});
@@ -1085,6 +1085,23 @@ final class TrioHooks {
                         if (self instanceof View && !paint) {
                             GlyphDrawable.uninstall((View) self);
                         }
+                        // CLEAR must never punch through to the shade behind an unlayered
+                        // icon. Isolate native onDraw and the first-frame repaint together.
+                        if (paint && self instanceof View host && canvasArg instanceof Canvas canvas
+                                && host.getLayerType() == View.LAYER_TYPE_NONE
+                                && host.getWidth() > 0 && host.getHeight() > 0) {
+                            int save = canvas.saveLayer(0, 0, host.getWidth(), host.getHeight(), null);
+                            try {
+                                return drawIcon(chain, self, canvasArg, nativeBattery, true);
+                            } finally {
+                                canvas.restoreToCount(save);
+                            }
+                        }
+                        return drawIcon(chain, self, canvasArg, nativeBattery, paint);
+                    }
+
+                    private Object drawIcon(XposedInterface.Chain chain, Object self, Object canvasArg,
+                                            boolean nativeBattery, boolean paint) throws Throwable {
                         final Object result = chain.proceed();
                         if (self instanceof View) {
                             // Idempotent, and the only chance to pick up a real
@@ -1145,18 +1162,6 @@ final class TrioHooks {
                                 // places on screen.
                                 TrioRenderer.draw(canvas, host, state);
                             }
-                        }
-                        return result;
-                    }
-                });
-        final int b = hook(module, Refl.method(icon, "onDetachedFromWindow"),
-                "hyperduo-detach", new XposedInterface.Hooker() {
-                    @Override
-                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                        final Object result = chain.proceed();
-                        final Object self = chain.getThisObject();
-                        if (self instanceof View) {
-                            unregisterHost((View) self);
                         }
                         return result;
                     }
@@ -1230,7 +1235,66 @@ final class TrioHooks {
                         return result;
                     }
                 });
-        return a + b + c;
+        return a + c;
+    }
+
+    /** Resolve the actual battery children once. Never hide the digital frame containing our icon. */
+    private static final class MeterChildren {
+        private final Field percent, number, mark, digit, bolt, innerBolt;
+        private final Map<View, Boolean> hidden = new WeakHashMap<>();
+
+        MeterChildren(Class<?> meter) {
+            percent = Refl.field(meter, "mBatteryPercentContainer");
+            number = Refl.field(meter, "mBatteryPercentView");
+            mark = Refl.field(meter, "mBatteryPercentMarkView");
+            digit = Refl.field(meter, "mBatteryTextDigitView");
+            bolt = Refl.field(meter, "mBatteryChargingView");
+            innerBolt = Refl.field(meter, "mBatteryChargingInView");
+        }
+
+        // Release before the ROM updates visibility so its current charging/style policy wins.
+        void before(Object meter, TrioAppearance.Ownership owned) {
+            if (!hidden.isEmpty()) {
+                if (owned == TrioAppearance.Ownership.NONE) set(Refl.get(digit, meter), false);
+                if (!owned.value) values(meter, false);
+                if (!owned.bolt) bolts(meter, false);
+            }
+        }
+
+        void after(Object meter, TrioAppearance.Ownership owned) {
+            // A digit inside the battery always overlaps the replacement artwork,
+            // including when the bolt wins the centre. An external percentage can stay.
+            if (owned != TrioAppearance.Ownership.NONE) set(Refl.get(digit, meter), true);
+            if (owned.value) values(meter, true);
+            if (owned.bolt) bolts(meter, true);
+        }
+
+        private void values(Object meter, boolean suppress) {
+            Object group = Refl.get(percent, meter);
+            if (group instanceof View) {
+                set(group, suppress);
+            } else {
+                set(Refl.get(number, meter), suppress);
+                set(Refl.get(mark, meter), suppress);
+            }
+        }
+
+        private void bolts(Object meter, boolean suppress) {
+            set(Refl.get(bolt, meter), suppress);
+            set(Refl.get(innerBolt, meter), suppress);
+        }
+
+        private void set(Object child, boolean suppress) {
+            if (!(child instanceof View view)) return;
+            if (suppress) {
+                if (view.getVisibility() == View.VISIBLE) {
+                    hidden.put(view, Boolean.TRUE);
+                    view.setVisibility(View.GONE);
+                }
+            } else if (hidden.remove(view) != null && view.getVisibility() == View.GONE) {
+                view.setVisibility(View.VISIBLE);
+            }
+        }
     }
 
     private static int hookBatteryMeterView(XposedModule module, ClassLoader cl) {
@@ -1255,9 +1319,7 @@ final class TrioHooks {
         // non-public member, and the visibility of MIUI's private fields and
         // methods is not part of any contract we can rely on.
         final Method updateChargeAndText = Refl.method(meter, "updateChargeAndText");
-        sUpdateChargeAndTextField = updateChargeAndText;
-        sChargingViewField = Refl.field(meter, "mBatteryChargingView");
-        sPercentContainerField = Refl.field(meter, "mBatteryPercentContainer");
+        final MeterChildren children = new MeterChildren(meter);
         // Needed to hand MIUI its own charging bolt back: mBatteryStyle is the
         // switch its onMeasure, onLayout and updateChargeAndText all read, and
         // the two battery views have to be left the way a style-1 meter would
@@ -1274,27 +1336,22 @@ final class TrioHooks {
         // failed to install once already.
         final Method meterLayout = Refl.methodDeep(meter, "onLayout",
                 boolean.class, int.class, int.class, int.class, int.class);
-        final int layoutHook = hook(module, meterLayout,
-                "hyperduo-meter-layout", new XposedInterface.Hooker() {
-                    @Override
-                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                        final Object result = chain.proceed();
-                        keepHostFrame(chain.getThisObject());
-                        return result;
-                    }
-                });
         final int a = hook(module, styleChanged,
                 "hyperduo-style", new XposedInterface.Hooker() {
                     @Override
                     public Object intercept(XposedInterface.Chain chain) throws Throwable {
                         final Object self = chain.getThisObject();
                         final Object requested = chain.getArg(0);
+                        if (storeRealStyle == null && requested instanceof Integer style) {
+                            LEGACY_STYLES.put(self, style);
+                        }
                         if (self instanceof View) {
                             rememberMeter((View) self);
                         }
                         final TrioAppearance appearance = TrioConfig.appearance();
                         final TrioAppearance.Ownership owned = ownership(self);
                         if (!appearance.glyph || nativeHeader(self)) {
+                            children.before(self, TrioAppearance.Ownership.NONE);
                             // Nothing of ours is involved: pass the real style
                             // through and leave MIUI's own bolt alone.
                             //
@@ -1342,16 +1399,46 @@ final class TrioHooks {
                         // The firmware reads style BEFORE choosing visibility. Updating
                         // it afterwards would leave a newly released bolt hidden until
                         // another battery callback, or recurse into this method to fix it.
-                        if (nativeHeader(self)) return chain.proceed();
+                        boolean nativeBattery = nativeHeader(self);
+                        TrioAppearance.Ownership drawn = nativeBattery || islandHideBattery()
+                                ? TrioAppearance.Ownership.NONE : owned;
+                        children.before(self, drawn);
+                        if (nativeBattery) return chain.proceed();
                         if (appearance.glyph) applyOwnedMeterStyle(self, owned);
                         final Object result = chain.proceed();
-                        if (owned.bolt) hide(Refl.get(sChargingViewField, self));
-                        if (owned.value) hide(Refl.get(sPercentContainerField, self));
+                        children.after(self, drawn);
                         refreshOwnership();
                         return result;
                     }
                 });
+        sUpdateChargeAndTextField = b == 0 ? null : updateChargeAndText;
+        final int layoutHook = hook(module, meterLayout,
+                "hyperduo-meter-layout", new XposedInterface.Hooker() {
+                    @Override
+                    public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                        final Object self = chain.getThisObject();
+                        // The method may belong to LinearLayout. Only touch actual meters.
+                        if (!meter.isInstance(self)) return chain.proceed();
+                        if (b == 0) {
+                            rememberMeter((View) self);
+                            children.before(self, drawnBatteryParts(self));
+                        }
+                        final Object result = chain.proceed();
+                        keepHostFrame(self);
+                        if (b == 0) children.after(self, drawnBatteryParts(self));
+                        return result;
+                    }
+                });
+        if (debugLog()) {
+            log(module, "battery: update=" + b + " layout=" + layoutHook
+                    + " percentContainer=" + (children.percent != null) + " digit=" + (children.digit != null)
+                    + " innerBolt=" + (children.innerBolt != null) + " storedStyle=" + (storeRealStyle != null));
+        }
         return layoutHook + a + b;
+    }
+
+    private static TrioAppearance.Ownership drawnBatteryParts(Object meter) {
+        return nativeHeader(meter) || islandHideBattery() ? TrioAppearance.Ownership.NONE : ownership(meter);
     }
 
     /**
@@ -1365,7 +1452,8 @@ final class TrioHooks {
      * The normal icon must remain the host whichever native child is released.
      */
     private static void applyOwnedMeterStyle(Object meter, TrioAppearance.Ownership owned) {
-        final int realStyle = Refl.getInt(sStoreRealStyleField, meter, 0);
+        final int realStyle = sStoreRealStyleField == null ? LEGACY_STYLES.getOrDefault(meter, 0)
+                : Refl.getInt(sStoreRealStyleField, meter, 0);
         final int style = !owned.value && realStyle == 3 ? 3 : owned.bolt ? 0 : BOLT_STYLE;
         Refl.set(sBatteryStyleField, meter, Integer.valueOf(style));
         showIfHidden(Refl.get(sBatteryIconViewField, meter));
@@ -1521,7 +1609,8 @@ final class TrioHooks {
                             // second row, or the out-of-ring stacked reading.
                             final boolean simsMoved = (TrioConfig.get().dualSim
                                     || TrioConfig.appearance().drawsAnySimRow()
-                                    || TrioConfig.appearance().stackedOut() || TrioConfig.appearance().shadeNative)
+                                    || TrioConfig.appearance().stackedOut() || TrioConfig.appearance().shadeNative
+                                    || TrioState.needsTelephonyType())
                                     && TrioState.pollSimsNow();
                             if (beforeWifi != TrioState.sWifiLevel
                                     || beforeMobile != TrioState.sMobileLevel
@@ -1577,6 +1666,7 @@ final class TrioHooks {
                         return result;
                     }
                 });
+        TrioState.hasTypeSampler = sampled != 0;
         // Draw-level suppression. The classic mobile_type ImageView is re-shown
         // by its binder's own flow, which does not go through setChildVisible -
         // and its drawable paints text without consulting the view's bounds, so
@@ -2542,6 +2632,7 @@ final class TrioHooks {
         }
         sIconContainerClass = container;
         sIgnoredSlotsField = Refl.field(container, "ignoredSlots");
+        if (sIgnoredSlotsField == null) sIgnoredSlotsField = Refl.field(container, "mIgnoredSlots");
         return hook(module, Refl.method(container, "onLayout",
                         boolean.class, int.class, int.class, int.class, int.class),
                 "hyperduo-icon-layout", new XposedInterface.Hooker() {
@@ -2839,6 +2930,7 @@ final class TrioHooks {
         if (container == null || !isStatusBarContainer(container)) {
             return;
         }
+        if (sStatusIconContainer.get() != container) sStatusIconContainer = new WeakReference<>(container);
         boolean wifiVisible = false;
         int count;
         try {
@@ -2888,6 +2980,25 @@ final class TrioHooks {
             }
         }
         return false;
+    }
+
+    // Legacy StatusBarMobileView keeps its state when the slot is folded. Never
+    // assign by child order or use a single global level for two subscriptions.
+    static int nativeSignalLevel(int subscriptionId) {
+        if (subscriptionId < 0 || Looper.myLooper() != Looper.getMainLooper()
+                || !(sStatusIconContainer.get() instanceof ViewGroup icons)) return -1;
+        for (int i = 0; i < icons.getChildCount(); i++) {
+            View child = icons.getChildAt(i);
+            if (!"mobile".equals(slotOf(child))) continue;
+            Object state = Refl.callByName(child, "getState");
+            if (state == null) state = Refl.get(Refl.field(child.getClass(), "mState"), child);
+            if (state == null) continue;
+            Class<?> cls = state.getClass();
+            if (Refl.getInt(Refl.field(cls, "subId"), state, -1) != subscriptionId) continue;
+            int id = Refl.getInt(Refl.field(cls, "strengthId"), state, 0);
+            return TrioState.mobileResourceLevel(child.getResources(), id);
+        }
+        return -1;
     }
 
     /**
@@ -3033,7 +3144,7 @@ final class TrioHooks {
             return false;
         }
         // Guard against a mis-walk: the container must really be this parent's.
-        final Object declared = Refl.get(sStatusIconField, owner);
+        final View declared = iconContainerIn(owner);
         if (declared != null && declared != container) {
             return false;
         }
@@ -3234,6 +3345,15 @@ final class TrioHooks {
         return TrioConfig.appearance().ringStroke * TrioGeometry.CAP_STROKE_RATIO;
     }
 
+    // Some MIUI builds inherit onDetachedFromWindow. Never hook View globally.
+    private static final View.OnAttachStateChangeListener HOST_LIFETIME = new View.OnAttachStateChangeListener() {
+        @Override public void onViewAttachedToWindow(View host) {}
+        @Override public void onViewDetachedFromWindow(View host) {
+            host.removeOnAttachStateChangeListener(this);
+            unregisterHost(host);
+        }
+    };
+
     private static TrioState registerHost(View host) {
         synchronized (HOSTS) {
             for (int i = 0; i < HOSTS.size(); i++) {
@@ -3243,6 +3363,7 @@ final class TrioHooks {
             }
             final TrioState s = new TrioState(host);
             HOSTS.add(s);
+            host.addOnAttachStateChangeListener(HOST_LIFETIME);
             // Each host hides the native signal icons of the container it lives in
             // (status bar, keyguard, control center, QS headers each have their own).
             // registerHost runs from onDraw, and addIgnoredSlots ends in
@@ -3250,7 +3371,10 @@ final class TrioHooks {
             host.post(new Runnable() {
                 @Override
                 public void run() {
-                    foldHostContainer(host);
+                    if (stateFor(host) != s) return;
+                    // The header may have finished layout before the first battery draw.
+                    // Settle it now even if its ignored-slot method cannot request a new pass.
+                    foldAndSettle(iconContainerIn(batteryContainerOf(host)));
                     syncGlyphPlacement(host);
                     // The reading is mounted and measured before the label, since
                     // the label stands outside it whenever it is present; the
@@ -3404,6 +3528,7 @@ final class TrioHooks {
     }
 
     private static void unregisterHost(View host) {
+        GlyphDrawable.uninstall(host);
         ShadeMorph.detached(host);
         resetGlyphPlacement(host);
         synchronized (HOSTS) {
@@ -3569,11 +3694,11 @@ final class TrioHooks {
      * bind the two together without a hard-coded per-host lookup.
      */
     private static void foldHostContainer(View host) {
-        final Object container = batteryContainerOf(host);
+        final View container = batteryContainerOf(host);
         if (container == null) {
             return;
         }
-        syncSlots(Refl.get(sStatusIconField, container));
+        syncSlots(iconContainerIn(container));
     }
 
     // ------------------------------------------------- out-of-ring type label
@@ -4967,7 +5092,19 @@ final class TrioHooks {
      */
     private static View iconContainerIn(View batteryContainer) {
         final Object icons = Refl.get(sStatusIconField, batteryContainer);
-        return (icons instanceof View) ? (View) icons : null;
+        if (icons instanceof View view) return view;
+        // Older layouts can omit mStatusIcon. Only accept a unique direct sibling
+        // of the meter, never search the window for another header's icons.
+        final Class<?> type = sIconContainerClass;
+        if (type == null || !(batteryContainer instanceof ViewGroup row)) return null;
+        View found = null;
+        for (int i = 0; i < row.getChildCount(); i++) {
+            View child = row.getChildAt(i);
+            if (!type.isInstance(child)) continue;
+            if (found != null) return null;
+            found = child;
+        }
+        return found;
     }
 
     /** Logical start-side occlusion boundary reported by this icon row's island monitor. */

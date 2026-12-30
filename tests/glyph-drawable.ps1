@@ -197,13 +197,15 @@ public class PixelFormat {
 $canvas=@'
 package android.graphics;
 
-/**
- * Marker stand-in for {@code android.graphics.Canvas}.
- *
- * <p>Deliberately empty: on the path under test the canvas is only handed on to
- * the renderer, which is stubbed, so no method of it is ever reached.
- */
-public class Canvas { }
+public class Canvas {
+    public int depth, layers;
+    public int saveLayer(float l,float t,float r,float b,Object paint) {
+        if(l!=0 || t!=0 || r!=84 || b!=60) throw new AssertionError("wrong layer bounds");
+        layers++;
+        return depth++;
+    }
+    public void restoreToCount(int n){depth=n;}
+}
 '@
 
 $trioHooks=@"
@@ -508,6 +510,18 @@ public class GlyphTest {
         // Drive the real hook around a native onDraw that calls the current
         // slot. This checks first-frame ordering and fallback over time.
         View live=new View();
+        Canvas surface=new Canvas();
+        TrioHooks.draw(live,surface);
+        ok("unlayered icon restores the parent canvas",surface.depth==0 && surface.layers==1);
+        live.fail=true;
+        try { TrioHooks.draw(live,surface); throw new AssertionError("expected native failure"); }
+        catch (IllegalStateException expected) { }
+        ok("native exception also restores the canvas",surface.depth==0 && surface.layers==2);
+        live.fail=false;
+        live.layer=2;
+        TrioHooks.draw(live,surface);
+        ok("no extra layer when host is isolated",surface.depth==0 && surface.layers==2);
+        live=new View();
         for(int frame=0;frame<3;frame++){
             TrioRenderer.reset();TrioHooks.draw(live,new Canvas());
             eq("glyph exists exactly once in frame "+frame,TrioRenderer.calls,1);
@@ -589,9 +603,10 @@ foreach($shape in $shapes){
     $view += "    public int clearTintCalls;`n`n"
     $view += "    public int darkCalls; public boolean tinted=true;`n"
     $view += "    public void onDarkChangeInternal() { darkCalls++; tinted=true; }`n"
-    $view += "    public int nativeArt;`n"
+    $view += "    public int nativeArt,layer; public boolean fail; public static final int LAYER_TYPE_NONE=0; public int getLayerType(){return layer;}`n"
     $view += "    public Object getContext(){return null;} public int getWidth(){return 84;} public int getHeight(){return 60;}`n"
     $view += "    public void nativeDraw(android.graphics.Canvas canvas){`n"
+    $view += "        if(fail)throw new IllegalStateException();`n"
     if($shape.slot){
         $view += "        if(!mUseLegacyDrawable && mTintBgDrawable!=null){if(!mTintBgDrawable.getClass().getSimpleName().equals(""GlyphDrawable"")){nativeArt++;}mTintBgDrawable.setBounds(0,0,84,60);mTintBgDrawable.draw(canvas);}else{nativeArt++;}`n"
     }else{

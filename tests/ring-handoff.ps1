@@ -16,6 +16,10 @@ foreach ($signature in @('private static boolean inControlCenter(Object view)',
         'private static List<String> foldedSlots()', 'private static void hideIcon(final View icon)',
         'private static void blockIcons(Object bar)', 'private static void applyMeterText(List<View> meters)',
         'private static void syncKeyguardRows()', 'private static final class OwnershipFrame',
+        'private static final class MeterChildren',
+        'private static TrioState registerHost(View host)', 'private static TrioState stateFor(View host)',
+        'private static void unregisterHost(View host)', 'private static void foldAndSettle(Object container)',
+        'private static TrioAppearance.Ownership drawnBatteryParts(Object meter)',
         'private static void prepareNativeTypeRequest(View view, boolean visible, boolean suppress)',
         'private static TrioAppearance.Ownership ownership()',
         'private static TrioAppearance.Ownership ownership(Object meter)',
@@ -30,6 +34,7 @@ foreach ($signature in @('private static boolean inControlCenter(Object view)',
     if (!$method.Success) { throw "Missing production method: $signature" }
     $methods += $method.Value.Replace('private static', 'static').Replace('TrioHooks::refreshOwnership', 'HandoffHooks::refreshOwnership')
 }
+$methods += [regex]::Match($hooks, '(?s)private static final View.OnAttachStateChangeListener HOST_LIFETIME = .*?\n    \};').Value
 $islandReaction = [regex]::Match($hooks, '(?s)private static void reactToIslandChange\(\) \{.*?\n    \}').Value
 if (!$islandReaction.Contains('syncKeyguardRows();')) { throw 'Island ownership change must refresh lockscreen suppression' }
 $probe = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'RingHandoffTest.java')).Replace('// PRODUCTION_METHODS', ($methods -join "`n"))
@@ -39,6 +44,14 @@ $view = @'
 package android.view;
 import java.util.*;
 public class View {
+    public interface OnAttachStateChangeListener {
+        void onViewAttachedToWindow(View v);
+        void onViewDetachedFromWindow(View v);
+    }
+    public final List<OnAttachStateChangeListener> listeners = new ArrayList<>();
+    public void addOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.add(l);}
+    public void removeOnAttachStateChangeListener(OnAttachStateChangeListener l){listeners.remove(l);}
+    public void detach(){for(var l : List.copyOf(listeners)) l.onViewDetachedFromWindow(this);}
     public static final int VISIBLE=0, INVISIBLE=4, GONE=8;
     int visibility=VISIBLE, width=20, height=20;
     public int layoutRequests;

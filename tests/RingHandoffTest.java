@@ -94,12 +94,16 @@ public final class RingHandoffTest {
                 "independent control center readings");
         ok(!bar.stackedOut() && bar.dataSimOnly && bar.perfPower && !bar.perfTemp,
                 "header settings leave the status bar intact");
+        header.parent = new ControlCenterStatusBar();
+        ok(HandoffHooks.nativeHeader(header), "MIUI 13 ControlCenterStatusBar uses the native header policy");
         header.parent = null;
         ok(!HandoffHooks.nativeHeader(header), "reparented view releases header policy");
     }
 
     public static void main(String[] args) {
         headerPolicy();
+        legacyHost();
+        legacyBattery();
         priorityRestoration(); staleWork(); keyguard(); battery(); clock(); nativeType(); scheduling();
         capsuleClock();
         System.out.println("PASS: " + checks + " production handoff assertions");
@@ -183,6 +187,53 @@ public final class RingHandoffTest {
         HandoffHooks.blockIcons(row);
         ok(row.mTintedIconManager.mBlockList.equals(Arrays.asList("vpn", "mobile")),
                 "master off removes only module-owned lockscreen blocks");
+    }
+    static void legacyHost() {
+        reset("|1||");
+        View wifi = container.icon("wifi",true);
+        View host = new View();
+        host.parent = container;
+        TrioState first = HandoffHooks.registerHost(host);
+        ok(first == HandoffHooks.registerHost(host) && host.listeners.size() == 1, "one listener per battery");
+        host.detach();
+        ok(HandoffHooks.stateFor(host) == null && host.listeners.isEmpty(), "inherited detach releases the host");
+        TrioState second = HandoffHooks.registerHost(host);
+        host.flush();
+        ok(first != second && HandoffHooks.placements == 1, "stale attach task is skipped after reinflation");
+        ok(wifi.getVisibility() == View.GONE, "first draw settles a previously laid out header");
+        host.detach();
+        ok(HandoffHooks.HOSTS.isEmpty(), "no detached host retained");
+    }
+    static void legacyBattery() {
+        reset("|4,3||");
+        meter.mCharging = true;
+        LegacyMeter old = new LegacyMeter();
+        HandoffHooks.MeterChildren children = new HandoffHooks.MeterChildren(LegacyMeter.class);
+        TrioAppearance.Ownership bolt = HandoffHooks.ownership(meter);
+        HandoffHooks.island = true;
+        ok(HandoffHooks.drawnBatteryParts(meter) == TrioAppearance.Ownership.NONE,
+                "layout fallback hands back native art during island takeover");
+        HandoffHooks.island = false;
+        ok(bolt.bolt && !bolt.value, "charging bolt wins the centre");
+        children.after(old, bolt);
+        ok(old.mBatteryTextDigitView.getVisibility() == View.GONE
+                && old.mBatteryChargingInView.getVisibility() == View.GONE
+                && old.mBatteryChargingView.getVisibility() == View.GONE, "no inner charge overlap");
+        ok(old.mBatteryPercentView.getVisibility() == View.VISIBLE
+                && old.mBatteryDigitalView.getVisibility() == View.VISIBLE, "external percentage and frame survive");
+        layout("|3,4||");
+        TrioAppearance.Ownership number = HandoffHooks.ownership(meter);
+        children.before(old, number);
+        ok(old.mBatteryChargingView.getVisibility() == View.VISIBLE, "bolt released before native policy");
+        old.mBatteryChargingView.setVisibility(View.GONE);
+        old.mBatteryPercentMarkView.setVisibility(View.GONE);
+        children.after(old, number);
+        ok(old.mBatteryPercentView.getVisibility() == View.GONE, "legacy standalone number hidden");
+        children.before(old, TrioAppearance.Ownership.NONE);
+        ok(old.mBatteryTextDigitView.getVisibility() == View.VISIBLE
+                && old.mBatteryPercentView.getVisibility() == View.VISIBLE
+                && old.mBatteryPercentMarkView.getVisibility() == View.GONE
+                && old.mBatteryChargingView.getVisibility() == View.GONE, "only our changes are undone");
     }
     static void battery() {
         reset("4,3|||"); meter.mCharging = true;
@@ -378,6 +429,10 @@ public final class RingHandoffTest {
             }
         }
     }
+    static final class LegacyMeter extends View {
+        View mBatteryDigitalView = new View(), mBatteryPercentView = new View(), mBatteryPercentMarkView = new View();
+        View mBatteryTextDigitView = new View(), mBatteryChargingView = new View(), mBatteryChargingInView = new View();
+    }
     public static final class Meter extends View {
         public View charging = new View(), percent = new View(), icon = new View(), hollow = new View();
         public int mLevel = 79, mBatteryStyle, mStoreRealStyle;
@@ -397,6 +452,7 @@ public final class RingHandoffTest {
 }
 
 final class ControlCenterHeaderView extends View {}
+final class ControlCenterStatusBar extends View {}
 
 final class TrioConfig {
     static TrioSettings settings;
@@ -406,6 +462,7 @@ final class TrioConfig {
     static TrioAppearance appearance() { return appearance; }
 }
 final class TrioState {
+    TrioState(View host) { this.host = host; }
     static int sWifiLevel = 3;
     static boolean sWifiPresent = true;
     static String sMobileType = "5G", sClockText = "19:41";
@@ -426,7 +483,14 @@ final class TrioHooks {
     static void log(int level, String message) {}
 }
 
+final class GlyphDrawable { static void uninstall(View host) {} }
+final class ShadeMorph { static void detached(View host) {} }
 final class HandoffHooks {
+    static int placements;
+    static void syncGlyphPlacement(View host) { placements++; }
+    static void resetGlyphPlacement(View host) {}
+    static View batteryContainerOf(View host) { return host.parent; }
+    static View iconContainerIn(View row) { return row; }
     static boolean island;
     static Object sModule;
     static int refolds;
@@ -438,8 +502,7 @@ final class HandoffHooks {
     static final Map<View, Boolean> KEYGUARD_ROWS = new WeakHashMap<>();
     static final Map<View, Boolean> COLLAPSED = new WeakHashMap<>();
     static final List<TrioState> HOSTS = new ArrayList<>();
-    static final Field sChargingViewField = Refl.field(RingHandoffTest.Meter.class, "charging");
-    static final Field sPercentContainerField = Refl.field(RingHandoffTest.Meter.class, "percent");
+    static final Map<Object,Integer> LEGACY_STYLES = new WeakHashMap<>();
     static final Field sBatteryStyleField = Refl.field(RingHandoffTest.Meter.class, "mBatteryStyle");
     static final Field sStoreRealStyleField = Refl.field(RingHandoffTest.Meter.class, "mStoreRealStyle");
     static final Field sBatteryIconViewField = Refl.field(RingHandoffTest.Meter.class, "icon");

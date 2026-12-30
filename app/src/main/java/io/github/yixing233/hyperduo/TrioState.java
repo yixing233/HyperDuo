@@ -88,6 +88,15 @@ final class TrioState {
      * module never has to know about that special case.
      */
     static volatile String sMobileType = "";
+    // An empty label from a working drawable is intentional. Only replace a missing hook.
+    static volatile boolean hasTypeSampler;
+
+    static boolean needsTelephonyType() {
+        if (hasTypeSampler) return false;
+        TrioAppearance normal = TrioConfig.appearance();
+        return normal.glyph && (normal.typeAnywhere()
+                || (normal.shadeNative && TrioConfig.appearance(true).typeAnywhere()));
+    }
 
     /**
      * The clock string the capsule arrangement draws: "19:41", or "9:41" where
@@ -185,7 +194,7 @@ final class TrioState {
 
     static void prepareSignalLabels(TrioAppearance a) {
         if (!sampledLabels && (a.parallelSignal && a.combinedSignal()
-                || needsHeaderLabels())) sSimsDueAt = 0;
+                || needsHeaderLabels() || needsTelephonyType())) sSimsDueAt = 0;
     }
 
     private static boolean needsHeaderLabels() {
@@ -321,7 +330,7 @@ final class TrioState {
         // SIM's own reading is the only thing left to fall back on.
         if (TrioConfig.get().dualSim || TrioConfig.appearance().drawsAnySimRow()
                 || TrioConfig.appearance().stackedOut() || TrioConfig.appearance().shadeNative
-                || sMobileLevel < 0) {
+                || sMobileLevel < 0 || needsTelephonyType()) {
             sampleSimsIfDue();
         }
 
@@ -413,11 +422,12 @@ final class TrioState {
         }
         final int[] before = sSlotLevels;
         final String[] beforeTypes = sSlotTypes;
+        final String beforeLabel = sMobileType;
         final int beforeData = sDataSlot;
         sampleSims(sApplicationContext);
         final int[] after = sSlotLevels;
         return beforeData != sDataSlot || before[0] != after[0] || before[1] != after[1]
-                || !java.util.Arrays.equals(beforeTypes, sSlotTypes);
+                || !beforeLabel.equals(sMobileType) || !java.util.Arrays.equals(beforeTypes, sSlotTypes);
     }
 
     /**
@@ -440,7 +450,8 @@ final class TrioState {
         }
         final int[] levels = { -1, -1 };
         final String[] types = { "", "" };
-        final boolean labels = (TrioConfig.appearance().parallelSignal
+        final boolean fallbackType = needsTelephonyType();
+        final boolean labels = fallbackType || (TrioConfig.appearance().parallelSignal
                 && TrioConfig.appearance().combinedSignal()) || needsHeaderLabels();
         int dataSlot = -1;
         try {
@@ -495,15 +506,22 @@ final class TrioState {
                 } catch (RuntimeException ignored) {
                     // A missing network type must not erase a valid level.
                 }
+                if (levels[slot] < 0) levels[slot] = TrioHooks.nativeSignalLevel(id);
             }
             if (!answered) {
                 noteSims("subscription lookup unavailable");
                 return;
             }
+            if (fallbackType) {
+                // During a SIM switch, only a sole active subscription is unambiguous.
+                int source = dataSlot;
+                if (source < 0 && (ids[0] >= 0) != (ids[1] >= 0)) source = ids[0] >= 0 ? 0 : 1;
+                setMobileType(source < 0 ? "" : types[source]);
+            }
             if (TrioHooks.debugLog()) {
                 noteSims("active=" + (ids[0] >= 0) + "," + (ids[1] >= 0)
                         + " levels=" + levels[0] + "," + levels[1] + " dataSlot=" + dataSlot
-                        + " types=" + types[0] + "," + types[1]);
+                        + " types=" + types[0] + "," + types[1] + " fallbackType=" + fallbackType);
             }
         } catch (SecurityException denied) {
             // The subscription service can reject a particular user or subscription.
@@ -749,6 +767,12 @@ final class TrioState {
             }
             PENDING.clear();
         }
+    }
+
+    static int mobileResourceLevel(Resources res, int resId) {
+        int code = computeCode(res, resId);
+        if (code == C_CLEAR) return 0;
+        return code >= 0 && code <= 4 ? code : -1;
     }
 
     private static void apply(Resources res, int resId) {
