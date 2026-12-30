@@ -75,6 +75,7 @@ class HostPermissions {
     static int[] sSlotLevels = { 3, 2 };
     static int sDataSlot = 0;
     static boolean sampledLabels;
+    static boolean needsHeaderLabels() { return false; }
     static String[] sSlotTypes;
     static void noteSims(String note) {}
     static int levelOf(TelephonyManager tel) { return tel.id == 12 ? 4 : 1; }

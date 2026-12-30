@@ -404,16 +404,19 @@ final class ShadeMorph extends Drawable {
         float left = signal.getX() + signal.getPivotX() * (1f - zoom) - shift;
         float top = signal.getY() + signal.getPivotY() * (1f - zoom);
         top += labelHeight * zoom;
-        float width = signal.getWidth() * zoom, height = (signal.getHeight() - labelHeight) * zoom;
+        boolean parallel = dual && TrioConfig.appearance(true).parallelSignal;
+        float width = TrioRenderer.signalColumnWidth(signal.getWidth(), parallel) * zoom;
+        float height = (signal.getHeight() - labelHeight) * zoom;
         float s = Math.min(width / TrioGeometry.STACK_INK_W, height / TrioGeometry.STACK_INK_H);
         float barW = TrioGeometry.STACK_BAR_W * s;
         float x0 = left + (width - TrioGeometry.STACK_INK_W * s + barW) / 2f;
-        float baseline = top + (height - TrioRenderer.outSignalInkH(dual) * s) / 2f
+        float baseline = top + (height - TrioRenderer.outSignalInkH(dual && !parallel) * s) / 2f
                 + TrioGeometry.STACK_BAR_H[3] * s;
         float dotY = baseline + (TrioGeometry.STACK_DOT_GAP + TrioGeometry.STACK_DOT_D * .5f) * s;
         paint.setStyle(Paint.Style.FILL);
         for (int band = 0; band < 2; band++) {
-            boolean bars = band == 0;
+            boolean bars = band == 0 || parallel;
+            float start = x0 + (parallel && band == 1 ? signal.getWidth() * zoom - width : 0f);
             int source = !dual && parts.radius[0] == 0 ? 1 - band : band;
             boolean present = parts.radius[source] > 0;
             boolean wanted = bars || dual;
@@ -423,12 +426,12 @@ final class ShadeMorph extends Drawable {
                     (bars ? barW : TrioGeometry.STACK_DOT_D * s) * .5f, present ? rise : slide);
             float lift = (bars ? -1f : 1f) * (r + stroke * .65f)
                     * 4f * slide * (1f - slide);
-            int active = slide < .5f && present ? parts.active[source] : (bars ? signal.bars : signal.dots);
+            int active = slide < .5f && present ? parts.active[source] : (band == 0 ? signal.bars : signal.dots);
             for (int i = 0; i < 4; i++) {
                 int j = source * 4 + i;
                 float fromX = present ? originX + parts.dotX[j] * scale : x + (i - 1.5f) * stroke;
                 float fromY = present ? originY + parts.dotY[j] * scale : y + (bars ? -.5f : .5f) * sourceHeight;
-                float cx = mix(fromX, x0 + i * TrioGeometry.STACK_PITCH * s, slide);
+                float cx = mix(fromX, start + i * TrioGeometry.STACK_PITCH * s, slide);
                 float cy = mix(fromY, bars ? baseline - TrioGeometry.STACK_BAR_H[i] * s * .5f : dotY, rise) + lift;
                 float half = bars ? mix(r, TrioGeometry.STACK_BAR_H[i] * s * .5f, rise) : r;
                 ink(i < active ? fg : TrioRenderer.withAlpha(fg, a.trackAlpha), alpha);

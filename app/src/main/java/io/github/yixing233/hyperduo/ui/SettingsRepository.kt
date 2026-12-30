@@ -266,12 +266,43 @@ class SettingsRepository(context: Context) {
         writeBoolean(Prefs.KEY_LOW_SHOWS_VALUE, value)
     fun setShadeNative(value: Boolean) =
         writeBoolean(Prefs.KEY_SHADE_NATIVE, value)
-    fun setShadeDetails(value: Boolean) =
-        writeBoolean(Prefs.KEY_SHADE_DETAILS, value)
-    fun setShadePower(value: Boolean) =
-        writeBoolean(Prefs.KEY_SHADE_POWER, value)
-    fun setShadeTemp(value: Boolean) =
-        writeBoolean(Prefs.KEY_SHADE_TEMP, value)
+    fun setShadeDetails(value: Boolean) {
+        val prefs = preferences()
+        val first = value && !prefs.contains(Prefs.KEY_SHADE_TOP) && !prefs.contains(Prefs.KEY_SHADE_BOTTOM)
+            && !prefs.contains(Prefs.KEY_SHADE_POWER) && !prefs.contains(Prefs.KEY_SHADE_TEMP)
+        if (!first) {
+            writeBoolean(Prefs.KEY_SHADE_DETAILS, value)
+            return
+        }
+        val bar = TrioSettings.from(prefs, density)
+        val write: (SharedPreferences.Editor) -> Unit = { editor ->
+            editor.putInt(Prefs.KEY_SHADE_TOP, if (bar.perfPower) Prefs.READING_POWER else Prefs.READING_NONE)
+            editor.putInt(Prefs.KEY_SHADE_BOTTOM, if (bar.perfTemp) Prefs.READING_TEMP else Prefs.READING_NONE)
+            editor.putBoolean(Prefs.KEY_SHADE_DETAILS, true)
+        }
+        prefs.edit(commit = true) { write(this) }
+        push(write)
+        notifyModule()
+    }
+    fun setShadeSignal(value: Int) = writeInt(Prefs.KEY_SHADE_SIGNAL, value)
+    fun setShadeType(value: Int) = writeInt(Prefs.KEY_SHADE_TYPE, value)
+    fun setShadeReading(top: Boolean, value: Int) {
+        val current = TrioSettings.from(preferences(), density)
+        val other = if (top) current.shadeBottom else current.shadeTop
+        val key = if (top) Prefs.KEY_SHADE_TOP else Prefs.KEY_SHADE_BOTTOM
+        if (value == Prefs.READING_NONE || value != other) {
+            writeInt(key, value)
+            return
+        }
+        // Selecting the other line's reading swaps the pair in a single update.
+        val write: (SharedPreferences.Editor) -> Unit = { editor ->
+            editor.putInt(Prefs.KEY_SHADE_TOP, current.shadeBottom)
+            editor.putInt(Prefs.KEY_SHADE_BOTTOM, current.shadeTop)
+        }
+        preferences().edit(commit = true) { write(this) }
+        push(write)
+        notifyModule()
+    }
     fun setCapsuleCentered(value: Boolean) =
         writeBoolean(Prefs.KEY_CAPSULE_CENTERED, value)
     fun setTypeOnSignal(value: Boolean) =
@@ -491,8 +522,10 @@ class SettingsRepository(context: Context) {
             prefs.putBoolean(Prefs.KEY_LOW_SHOWS_VALUE, snapshot.lowShowsValue)
             prefs.putBoolean(Prefs.KEY_SHADE_NATIVE, snapshot.shadeNative)
             prefs.putBoolean(Prefs.KEY_SHADE_DETAILS, snapshot.shadeDetails)
-            prefs.putBoolean(Prefs.KEY_SHADE_POWER, snapshot.shadePower)
-            prefs.putBoolean(Prefs.KEY_SHADE_TEMP, snapshot.shadeTemp)
+            prefs.putInt(Prefs.KEY_SHADE_TOP, snapshot.shadeTop)
+            prefs.putInt(Prefs.KEY_SHADE_BOTTOM, snapshot.shadeBottom)
+            prefs.putInt(Prefs.KEY_SHADE_SIGNAL, snapshot.shadeSignal)
+            prefs.putInt(Prefs.KEY_SHADE_TYPE, snapshot.shadeType)
             prefs.putBoolean(Prefs.KEY_CAPSULE_CENTERED, snapshot.capsuleCentered)
             prefs.putBoolean(Prefs.KEY_TYPE_ON_SIGNAL, snapshot.typeOnSignal)
             prefs.putBoolean(Prefs.KEY_INLINE_BOLT, snapshot.inlineBolt)

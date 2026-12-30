@@ -14,10 +14,12 @@ $rend=Get-Content $rendPath -Raw
 # or re-shaped the extraction fails loudly rather than testing a stale copy.
 $wattsOf=[regex]::Match($batt,'(?s)private static float wattsOf\(int currentMicroAmps, int voltageMilliVolts\) \{.*?\n    \}').Value
 if(!$wattsOf){throw 'Production wattsOf missing'}
-$publish=[regex]::Match($batt,'(?s)private static void publish\(boolean attached, float watts, int temperature\) \{.*?\n    \}').Value
+$publish=[regex]::Match($batt,'(?s)private static void publish\(boolean attached, float watts, int temperature, int current, int voltage\) \{.*?\n    \}').Value
 if(!$publish){throw 'Production publish missing'}
 $perfText=[regex]::Match($hooks,'(?s)private static String perfText\(TrioAppearance a\) \{.*?\n    \}').Value
 if(!$perfText){throw 'Production perfText missing'}
+$reading=[regex]::Match($hooks,'(?s)private static String readingText\(int kind, TrioAppearance a\) \{.*?\n    \}').Value
+if(!$reading){throw 'Production readingText missing'}
 $powerText=[regex]::Match($hooks,'(?s)private static String powerText\(float watts\) \{.*?\n    \}').Value
 if(!$powerText){throw 'Production powerText missing'}
 $perfLines=[regex]::Match($hooks,'(?s)private static int perfLines\(String text\) \{.*?\n    \}').Value
@@ -43,8 +45,8 @@ if($batt -match 'if \(!\(watts > 0f\)\)'){throw 'wattsOf still clamps a negative
 if($batt -notmatch 'Float\.compare\(beforeWatts, TrioState\.sChargePowerW\) != 0'){throw 'publish no longer de-duplicates NaN-safe'}
 # isNaN, not != : the sentinel is a NaN, and NaN != NaN is true, so an
 # inequality gate would admit the very value it exists to exclude.
-if($perfText -notmatch '!Float\.isNaN\(TrioState\.sChargePowerW\)'){throw 'perfText no longer gates on the power sentinel'}
-if($perfText -match 'sChargePowerW != TrioState\.POWER_UNKNOWN'){throw 'perfText gates on the sentinel with != , which a NaN defeats'}
+if($reading -notmatch '!Float\.isNaN\(TrioState\.sChargePowerW\)'){throw 'readingText no longer gates on the power sentinel'}
+if($reading -match 'sChargePowerW != TrioState\.POWER_UNKNOWN'){throw 'readingText gates on the sentinel with != , which a NaN defeats'}
 # Scoped to the readout's own constructor: setSingleLine(true) is still correct
 # for the out-of-ring type label, which is always one line, so a file-wide
 # search would forbid something that has to stay.
@@ -68,22 +70,36 @@ public class BatteryTest {
   static boolean sChargingAttached = false;
   static float sChargePowerW = 0f;
   static int sBatteryTempC = TEMP_UNKNOWN;
+  static int sCentiAmps = -1, sCentiVolts = -1;
+ }
+ static class Prefs {
+  static final int READING_POWER=1, READING_TEMP=2, READING_CURRENT=3, READING_VOLTAGE=4;
+ }
+ static class TrioConfig {
+  static TrioAppearance header = new TrioAppearance();
+  static TrioAppearance appearance(boolean cc) { return header; }
  }
  static class TrioHooks { static int invalidations; static void invalidateHosts(){ invalidations++; } }
  static class TrioAppearance {
-  boolean perfPower; boolean perfTemp; boolean perfTempChargingOnly;
-  boolean perfAnywhere(){ return perfPower || perfTemp; }
+  int readoutTop, readoutBottom;
+  boolean perfTempChargingOnly;
+  boolean perfAnywhere(){ return readoutTop != 0 || readoutBottom != 0; }
+  boolean usesReading(int kind){ return readoutTop == kind || readoutBottom == kind; }
  }
  static final char PERF_BREAK = '$perfBreak';
 
  $wattsOf
  $publish
+ static void publish(boolean attached, float watts, int temperature) {
+  publish(attached, watts, temperature, Integer.MIN_VALUE, 0);
+ }
  $powerText
+ $reading
  $perfText
  $perfLines
 
  static TrioAppearance cfg(boolean power, boolean temp){
-  TrioAppearance a = new TrioAppearance(); a.perfPower = power; a.perfTemp = temp; return a;
+  TrioAppearance a = new TrioAppearance(); a.readoutTop = power ? 1 : 0; a.readoutBottom = temp ? 2 : 0; return a;
  }
  static int checks;
  static void eq(String what, Object got, Object want){
@@ -196,6 +212,23 @@ public class BatteryTest {
   eq("and not again while it stays unknown", TrioHooks.invalidations, 6);
   publish(true, TrioState.POWER_UNKNOWN, 31);
   eq("still not", TrioHooks.invalidations, 6);
+  TrioAppearance cc = TrioConfig.header;
+  cc.readoutTop = Prefs.READING_CURRENT;
+  cc.readoutBottom = Prefs.READING_VOLTAGE;
+  publish(true, Float.NaN, 31, -1234000, 4071);
+  eq("battery readings", perfText(cc), "1.23A" + PERF_BREAK + "4.07V");
+  eq("new current repaints", TrioHooks.invalidations, 7);
+  publish(true, Float.NaN, 31, 1234001, 4072);
+  eq("stable rounded values", TrioHooks.invalidations, 7);
+  publish(true, Float.NaN, 31, Integer.MIN_VALUE, 4120);
+  eq("missing current keeps voltage centred", perfText(cc), "4.12V");
+  publish(false, 0f, 31, 0, 0);
+  eq("zero current remains visible", perfText(cc), "0.00A");
+  cc.readoutTop = Prefs.READING_TEMP;
+  cc.readoutBottom = Prefs.READING_POWER;
+  eq("no power on battery", perfText(cc), "31\u00B0C");
+  publish(true, 6.1f, 31);
+  eq("reversed readings", perfText(cc), "31\u00B0C" + PERF_BREAK + "6.1W");
 
   System.out.println("PASS: " + checks + " cases over wattsOf, perfText, perfLines and publish");
  }

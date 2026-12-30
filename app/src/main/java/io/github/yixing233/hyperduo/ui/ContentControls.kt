@@ -149,17 +149,31 @@ internal fun ContentControlRow(
     when (control) {
         ContentControl.Enabled -> ContentToggle(settings.enabled, R.string.master_title,
             null, emptyList()) { value -> update { it.setEnabled(value) } }
-        ContentControl.ShadeNative -> ContentToggle(a.shadeNative, R.string.shade_native_title,
-            R.string.shade_native_summary, master) { value -> update { it.setShadeNative(value) } }
+        ContentControl.ShadeNative -> {
+            ContentToggle(a.shadeNative, R.string.shade_native_title,
+                R.string.shade_native_summary, master) { value -> update { it.setShadeNative(value) } }
+            if (a.shadeNative) {
+                ContentChoice(settings.shadeSignal, R.string.shade_signal_title, null,
+                    listOf(R.string.stacked_signal_title, R.string.parallel_signal_title,
+                        R.string.data_sim_only_title), master) { value -> update { it.setShadeSignal(value) } }
+                ContentChoice(settings.shadeType, R.string.shade_type_title, null,
+                    listOf(R.string.shade_type_auto, R.string.shade_type_above,
+                        R.string.shade_type_beside, R.string.mobile_type_off), master) { value ->
+                    update { it.setShadeType(value) }
+                }
+            }
+        }
         ContentControl.ShadeDetails -> {
             ContentToggle(a.shadeDetails, R.string.shade_details_title,
                 R.string.shade_details_summary, master) { value -> update { it.setShadeDetails(value) } }
             if (a.shadeDetails) {
-                ContentToggle(a.shadePower, R.string.shade_power_title, null, master) { value ->
-                    update { it.setShadePower(value) }
+                val readings = listOf(R.string.mobile_type_off, R.string.perf_power_title,
+                    R.string.perf_temp_title, R.string.shade_current, R.string.shade_voltage)
+                ContentChoice(settings.shadeTop, R.string.shade_top, null, readings, master) { value ->
+                    update { it.setShadeReading(true, value) }
                 }
-                ContentToggle(a.shadeTemp, R.string.shade_temp_title, null, master) { value ->
-                    update { it.setShadeTemp(value) }
+                ContentChoice(settings.shadeBottom, R.string.shade_bottom, null, readings, master) { value ->
+                    update { it.setShadeReading(false, value) }
                 }
             }
         }

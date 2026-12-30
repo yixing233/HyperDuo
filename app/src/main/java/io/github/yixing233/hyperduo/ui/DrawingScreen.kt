@@ -602,6 +602,8 @@ private fun placementSummary(part: TrioSettingsPart, s: TrioSettings, a: TrioApp
         TrioSettingsPart.Battery -> stringResource(R.string.outline_summary, s.ringStroke)
         TrioSettingsPart.Colors -> if (a.roleColors) stringResource(R.string.summary_on) else off
         TrioSettingsPart.Shade -> stringResource(when {
+            a.shadeNative && (a.shadeDetails || s.shadeType != Prefs.SHADE_TYPE_AUTO
+                || s.shadeSignal != Prefs.SHADE_STACKED) -> R.string.shade_custom
             a.shadeNative -> R.string.summary_native_battery
             a.shadeDetails -> R.string.summary_custom
             else -> R.string.summary_follow

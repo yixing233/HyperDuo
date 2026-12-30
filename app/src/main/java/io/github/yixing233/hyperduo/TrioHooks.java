@@ -3631,8 +3631,8 @@ final class TrioHooks {
             return;
         }
         final ViewGroup container = (ViewGroup) owner;
-        final TrioAppearance a = TrioConfig.appearance();
-        final boolean wanted = a.glyph && a.typeOutOfRing && !rowAppearance(host).combinedSignal();
+        final TrioAppearance a = rowAppearance(host);
+        final boolean wanted = a.glyph && a.typeOutOfRing && !a.combinedSignal();
         OutTypeLabel label = findOutTypeLabel(container);
         if (!wanted) {
             removeOutTypeLabel(container);
@@ -3700,7 +3700,7 @@ final class TrioHooks {
         // Text and size both re-measure the view, and a re-measure schedules a
         // layout - which is exactly what must not happen inside onLayout. Hand
         // those over to the posted path and only ever reposition from here.
-        final String text = typeText();
+        final String text = typeText(rowAppearance(host));
         if (text.length() == 0) {
             if (label.getVisibility() == View.VISIBLE) requestOutTypeSync(container);
             return;
@@ -3813,7 +3813,8 @@ final class TrioHooks {
      * is Out of ring, a host is registered and that host has been measured.
      */
     private static void requestOutTypeSync(final ViewGroup container) {
-        if (!TrioConfig.appearance().typeOutOfRing || TrioConfig.appearance().combinedSignal()) {
+        final TrioAppearance a = rowAppearance(container);
+        if (!a.typeOutOfRing || a.combinedSignal()) {
             return;
         }
         final View host = hostIn(container);
@@ -3831,8 +3832,8 @@ final class TrioHooks {
     }
 
     /** The type string to show, normalised to empty when there is none. */
-    private static String typeText() {
-        return TrioConfig.appearance().visibleType(TrioState.sMobileType, TrioState.sWifiPresent);
+    private static String typeText(TrioAppearance a) {
+        return a.visibleType(TrioState.sMobileType, TrioState.sWifiPresent);
     }
 
     /** The label already mounted on {@code container}, or null. */
@@ -3906,7 +3907,7 @@ final class TrioHooks {
             // last call to refresh().
             state.refresh();
         }
-        final String text = typeText();
+        final String text = typeText(rowAppearance(host));
         if (text.length() == 0) {
             // Hidden rather than removed: the text comes and goes as the modem
             // reports a type, and add/remove on every layout pass would churn
@@ -4257,59 +4258,33 @@ final class TrioHooks {
         });
     }
 
-    /**
-     * The performance string to show, normalised to empty when no segment
-     * applies.
-     *
-     * <p>Built from segments rather than from one format because the power is a
-     * property of the charger and the temperature is a property of the battery.
-     * Power is dropped the moment no source is attached - an unplugged phone has
-     * no charging power, and "0.0W" standing next to a temperature would read as
-     * a broken reading rather than as an idle one - while the temperature stays
-     * whatever the charger is doing. That asymmetry is why the two are separate
-     * switches over one view.
-     */
+    /** Keep a single available reading centred when the other source drops out. */
     private static String perfText(TrioAppearance a) {
-        if (!a.perfAnywhere()) {
-            return "";
+        if (!a.perfAnywhere()) return "";
+        String first = readingText(a.readoutTop, a);
+        String second = readingText(a.readoutBottom, a);
+        if (first.isEmpty()) return second;
+        return second.isEmpty() ? first : first + PERF_BREAK + second;
+    }
+
+    private static String readingText(int kind, TrioAppearance a) {
+        switch (kind) {
+            case Prefs.READING_POWER:
+                return TrioState.sChargingAttached && !Float.isNaN(TrioState.sChargePowerW)
+                        ? powerText(TrioState.sChargePowerW) : "";
+            case Prefs.READING_TEMP:
+                return TrioState.sBatteryTempC != TrioState.TEMP_UNKNOWN
+                        && (!a.perfTempChargingOnly || TrioState.sChargingAttached)
+                        ? TrioState.sBatteryTempC + "\u00B0C" : "";
+            case Prefs.READING_CURRENT:
+            case Prefs.READING_VOLTAGE:
+                boolean current = kind == Prefs.READING_CURRENT;
+                int n = current ? TrioState.sCentiAmps : TrioState.sCentiVolts;
+                if (n < 0) return "";
+                return (n / 100) + "." + (n / 10 % 10) + (n % 10) + (current ? "A" : "V");
+            default:
+                return "";
         }
-        final StringBuilder text = new StringBuilder();
-        // Both halves of the question, because they say different things: a
-        // source being attached is not the same as the platform being able to
-        // say how much power is going in. Attached with no reading - the shape
-        // this had before the sentinel existed - renders a confident "0.0W"
-        // that is not a reading at all.
-        //
-        // isNaN and not != POWER_UNKNOWN: the sentinel is a NaN, so != answers
-        // true for it and the gate would let the very value it exists to
-        // exclude through. Math.round then turns that NaN into 0 and the row
-        // reads "0.0W" - the exact claim this test is here to prevent.
-        if (a.perfPower && TrioState.sChargingAttached
-                && !Float.isNaN(TrioState.sChargePowerW)) {
-            text.append(powerText(TrioState.sChargePowerW));
-        }
-        // The charging-only switch is a filter on the temperature, not a second reading:
-        // with it on, both halves of the strip appear and disappear together, which is the
-        // block a user watching a charge asked for (issue 45). Off - the default and the
-        // behaviour this shipped with - the temperature stands on its own, because it is a
-        // property of the battery rather than of the charger.
-        final boolean tempWanted = a.perfTemp
-                && TrioState.sBatteryTempC != TrioState.TEMP_UNKNOWN
-                && (!a.perfTempChargingOnly || TrioState.sChargingAttached);
-        if (tempWanted) {
-            if (text.length() > 0) {
-                // One reading per line: the pair stacks instead of running on,
-                // so the view never grows a second reading wide. With only the
-                // temperature on there is nothing to break from and the view
-                // stays one line tall.
-                text.append(PERF_BREAK);
-            }
-            // Written as a unicode escape so this file stays ASCII: the degree
-            // sign is the one character in the readout that no keyboard on the
-            // build machine is guaranteed to produce.
-            text.append(TrioState.sBatteryTempC).append("\u00B0C");
-        }
-        return text.toString();
     }
 
     /** How many readings the string holds, one per {@link #PERF_BREAK}. */
@@ -5394,7 +5369,7 @@ final class TrioHooks {
      */
     private static String signalType(TrioAppearance a, int second, int column) {
         if (!a.combinedSignal()) return "";
-        if (!a.parallelSignal) return column == 0 ? typeText() : "";
+        if (!a.parallelSignal) return column == 0 ? typeText(a) : "";
         int slot = column;
         if (second < 0) {
             if (column != 0) return "";

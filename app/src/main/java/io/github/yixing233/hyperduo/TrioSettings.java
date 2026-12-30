@@ -220,8 +220,7 @@ public final class TrioSettings {
     public boolean lowShowsValue;
     public boolean shadeNative;
     public boolean shadeDetails;
-    public boolean shadePower;
-    public boolean shadeTemp;
+    public int shadeTop, shadeBottom, shadeSignal, shadeType;
     public boolean capsuleCentered;
     public boolean typeOnSignal;
     public boolean inlineBolt;
@@ -375,8 +374,6 @@ public final class TrioSettings {
         s.lowShowsValue = Prefs.DEF_LOW_SHOWS_VALUE;
         s.shadeNative = Prefs.DEF_SHADE_NATIVE;
         s.shadeDetails = Prefs.DEF_SHADE_DETAILS;
-        s.shadePower = Prefs.DEF_SHADE_POWER;
-        s.shadeTemp = Prefs.DEF_SHADE_TEMP;
         s.capsuleCentered = Prefs.DEF_CAPSULE_CENTERED;
         s.typeOnSignal = Prefs.DEF_TYPE_ON_SIGNAL;
         s.inlineBolt = Prefs.DEF_INLINE_BOLT;
@@ -573,10 +570,12 @@ public final class TrioSettings {
                 Prefs.DEF_SHADE_NATIVE);
         s.shadeDetails = p.getBoolean(Prefs.KEY_SHADE_DETAILS,
                 Prefs.DEF_SHADE_DETAILS);
-        s.shadePower = p.getBoolean(Prefs.KEY_SHADE_POWER,
-                Prefs.DEF_SHADE_POWER);
-        s.shadeTemp = p.getBoolean(Prefs.KEY_SHADE_TEMP,
-                Prefs.DEF_SHADE_TEMP);
+        s.shadeTop = Prefs.shadeOption(p.getInt(Prefs.KEY_SHADE_TOP,
+                p.getBoolean(Prefs.KEY_SHADE_POWER, false) ? Prefs.READING_POWER : 0), Prefs.READING_VOLTAGE);
+        s.shadeBottom = Prefs.shadeOption(p.getInt(Prefs.KEY_SHADE_BOTTOM,
+                p.getBoolean(Prefs.KEY_SHADE_TEMP, false) ? Prefs.READING_TEMP : 0), Prefs.READING_VOLTAGE);
+        s.shadeSignal = Prefs.shadeOption(p.getInt(Prefs.KEY_SHADE_SIGNAL, 0), Prefs.SHADE_DATA);
+        s.shadeType = Prefs.shadeOption(p.getInt(Prefs.KEY_SHADE_TYPE, 0), Prefs.SHADE_TYPE_OFF);
         s.capsuleCentered = p.getBoolean(Prefs.KEY_CAPSULE_CENTERED,
                 Prefs.DEF_CAPSULE_CENTERED);
         s.typeOnSignal = p.getBoolean(Prefs.KEY_TYPE_ON_SIGNAL,
@@ -989,8 +988,10 @@ public final class TrioSettings {
         s.lowShowsValue = lowShowsValue;
         s.shadeNative = shadeNative;
         s.shadeDetails = shadeDetails;
-        s.shadePower = shadePower;
-        s.shadeTemp = shadeTemp;
+        s.shadeTop = shadeTop;
+        s.shadeBottom = shadeBottom;
+        s.shadeSignal = shadeSignal;
+        s.shadeType = shadeType;
         s.capsuleCentered = capsuleCentered;
         s.typeOnSignal = typeOnSignal;
         s.inlineBolt = inlineBolt;
@@ -1090,8 +1091,12 @@ public final class TrioSettings {
             case Prefs.KEY_LOW_SHOWS_VALUE: lowShowsValue = src.lowShowsValue; return true;
             case Prefs.KEY_SHADE_NATIVE: shadeNative = src.shadeNative; return true;
             case Prefs.KEY_SHADE_DETAILS: shadeDetails = src.shadeDetails; return true;
-            case Prefs.KEY_SHADE_POWER: shadePower = src.shadePower; return true;
-            case Prefs.KEY_SHADE_TEMP: shadeTemp = src.shadeTemp; return true;
+            case Prefs.KEY_SHADE_POWER:
+            case Prefs.KEY_SHADE_TOP: shadeTop = src.shadeTop; return true;
+            case Prefs.KEY_SHADE_TEMP:
+            case Prefs.KEY_SHADE_BOTTOM: shadeBottom = src.shadeBottom; return true;
+            case Prefs.KEY_SHADE_SIGNAL: shadeSignal = src.shadeSignal; return true;
+            case Prefs.KEY_SHADE_TYPE: shadeType = src.shadeType; return true;
             case Prefs.KEY_CAPSULE_CENTERED: capsuleCentered = src.capsuleCentered; return true;
             case Prefs.KEY_TYPE_ON_SIGNAL: typeOnSignal = src.typeOnSignal; return true;
             case Prefs.KEY_INLINE_BOLT: inlineBolt = src.inlineBolt; return true;
@@ -1261,10 +1266,12 @@ public final class TrioSettings {
                 Prefs.DEF_SHADE_NATIVE);
         s.shadeDetails = bundle.getBoolean(Prefs.KEY_SHADE_DETAILS,
                 Prefs.DEF_SHADE_DETAILS);
-        s.shadePower = bundle.getBoolean(Prefs.KEY_SHADE_POWER,
-                Prefs.DEF_SHADE_POWER);
-        s.shadeTemp = bundle.getBoolean(Prefs.KEY_SHADE_TEMP,
-                Prefs.DEF_SHADE_TEMP);
+        s.shadeTop = Prefs.shadeOption(bundle.getInt(Prefs.KEY_SHADE_TOP,
+                bundle.getBoolean(Prefs.KEY_SHADE_POWER, false) ? Prefs.READING_POWER : 0), Prefs.READING_VOLTAGE);
+        s.shadeBottom = Prefs.shadeOption(bundle.getInt(Prefs.KEY_SHADE_BOTTOM,
+                bundle.getBoolean(Prefs.KEY_SHADE_TEMP, false) ? Prefs.READING_TEMP : 0), Prefs.READING_VOLTAGE);
+        s.shadeSignal = Prefs.shadeOption(bundle.getInt(Prefs.KEY_SHADE_SIGNAL, 0), Prefs.SHADE_DATA);
+        s.shadeType = Prefs.shadeOption(bundle.getInt(Prefs.KEY_SHADE_TYPE, 0), Prefs.SHADE_TYPE_OFF);
         s.capsuleCentered = bundle.getBoolean(Prefs.KEY_CAPSULE_CENTERED,
                 Prefs.DEF_CAPSULE_CENTERED);
         s.typeOnSignal = bundle.getBoolean(Prefs.KEY_TYPE_ON_SIGNAL,
@@ -1382,8 +1389,10 @@ public final class TrioSettings {
         b.putBoolean(Prefs.KEY_LOW_SHOWS_VALUE, lowShowsValue);
         b.putBoolean(Prefs.KEY_SHADE_NATIVE, shadeNative);
         b.putBoolean(Prefs.KEY_SHADE_DETAILS, shadeDetails);
-        b.putBoolean(Prefs.KEY_SHADE_POWER, shadePower);
-        b.putBoolean(Prefs.KEY_SHADE_TEMP, shadeTemp);
+        b.putInt(Prefs.KEY_SHADE_TOP, shadeTop);
+        b.putInt(Prefs.KEY_SHADE_BOTTOM, shadeBottom);
+        b.putInt(Prefs.KEY_SHADE_SIGNAL, shadeSignal);
+        b.putInt(Prefs.KEY_SHADE_TYPE, shadeType);
         b.putBoolean(Prefs.KEY_CAPSULE_CENTERED, capsuleCentered);
         b.putBoolean(Prefs.KEY_TYPE_ON_SIGNAL, typeOnSignal);
         b.putBoolean(Prefs.KEY_INLINE_BOLT, inlineBolt);
@@ -1510,8 +1519,8 @@ public final class TrioSettings {
                 && lowShowsValue == s.lowShowsValue
                 && shadeNative == s.shadeNative
                 && shadeDetails == s.shadeDetails
-                && shadePower == s.shadePower
-                && shadeTemp == s.shadeTemp
+                && shadeTop == s.shadeTop && shadeBottom == s.shadeBottom
+                && shadeSignal == s.shadeSignal && shadeType == s.shadeType
                 && capsuleCentered == s.capsuleCentered
                 && typeOnSignal == s.typeOnSignal
                 && inlineBolt == s.inlineBolt

@@ -1149,10 +1149,22 @@ public final class Prefs {
     public static final boolean DEF_SHADE_NATIVE = false;
     public static final String KEY_SHADE_DETAILS = "shade_details";
     public static final boolean DEF_SHADE_DETAILS = false;
+    // The two booleans are read only when upgrading from the fixed pair of readings.
     public static final String KEY_SHADE_POWER = "shade_power";
-    public static final boolean DEF_SHADE_POWER = false;
     public static final String KEY_SHADE_TEMP = "shade_temp";
-    public static final boolean DEF_SHADE_TEMP = false;
+    public static final String KEY_SHADE_TOP = "shade_top";
+    public static final String KEY_SHADE_BOTTOM = "shade_bottom";
+    public static final String KEY_SHADE_SIGNAL = "shade_signal";
+    public static final String KEY_SHADE_TYPE = "shade_type";
+    public static final int READING_NONE = 0, READING_POWER = 1, READING_TEMP = 2,
+            READING_CURRENT = 3, READING_VOLTAGE = 4;
+    public static final int SHADE_STACKED = 0, SHADE_PARALLEL = 1, SHADE_DATA = 2;
+    public static final int SHADE_TYPE_AUTO = 0, SHADE_TYPE_ABOVE = 1,
+            SHADE_TYPE_BESIDE = 2, SHADE_TYPE_OFF = 3;
+
+    public static int shadeOption(int value, int max) {
+        return value >= 0 && value <= max ? value : 0;
+    }
     public static final String KEY_CAPSULE_CENTERED = "capsule_centered";
     public static final boolean DEF_CAPSULE_CENTERED = false;
     public static final String KEY_TYPE_ON_SIGNAL = "type_on_signal";

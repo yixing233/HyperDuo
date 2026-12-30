@@ -147,6 +147,8 @@ final class TrioState {
 
     /** The battery temperature in whole degrees Celsius, or {@link #TEMP_UNKNOWN}. */
     static volatile int sBatteryTempC = TEMP_UNKNOWN;
+    // Rounded to the displayed precision. -1 means the sensor is unavailable.
+    static volatile int sCentiAmps = -1, sCentiVolts = -1;
 
     /** How many SIM slots the reading covers; SIM 1 and SIM 2. */
     static final int SIM_SLOTS = 2;
@@ -182,7 +184,13 @@ final class TrioState {
     private static volatile boolean sampledLabels;
 
     static void prepareSignalLabels(TrioAppearance a) {
-        if (a.parallelSignal && a.combinedSignal() && !sampledLabels) sSimsDueAt = 0;
+        if (!sampledLabels && (a.parallelSignal && a.combinedSignal()
+                || needsHeaderLabels())) sSimsDueAt = 0;
+    }
+
+    private static boolean needsHeaderLabels() {
+        TrioAppearance header = TrioConfig.appearance(true);
+        return header.shadeNative && header.parallelSignal && header.combinedSignal();
     }
     /** How often telephony is polled. Signal strength is not a per-frame value. */
     private static final long SIMS_INTERVAL_MS = 2000L;
@@ -432,8 +440,8 @@ final class TrioState {
         }
         final int[] levels = { -1, -1 };
         final String[] types = { "", "" };
-        final boolean labels = TrioConfig.appearance().parallelSignal
-                && TrioConfig.appearance().combinedSignal();
+        final boolean labels = (TrioConfig.appearance().parallelSignal
+                && TrioConfig.appearance().combinedSignal()) || needsHeaderLabels();
         int dataSlot = -1;
         try {
             // The host is SystemUI. Some ROMs grant only the privileged variant.

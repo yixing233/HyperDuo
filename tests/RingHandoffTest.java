@@ -78,9 +78,10 @@ public final class RingHandoffTest {
         header.parent = new ControlCenterHeaderView();
         ok(HandoffHooks.slotsForRow(header).equals(HandoffHooks.foldedSlots()), "header follows default");
         TrioSettings s = TrioConfig.get().copy();
-        s.shadeNative = s.shadeDetails = s.shadeTemp = true;
+        s.shadeNative = s.shadeDetails = true;
+        s.shadeBottom = Prefs.READING_TEMP;
         s.perfPower = true;
-        s.perfTemp = s.shadePower = false;
+        s.perfTemp = false;
         s.dataSimOnly = true;
         TrioConfig.set(TrioSettings.fromBundle(s.toBundle()));
         TrioAppearance bar = TrioConfig.appearance();

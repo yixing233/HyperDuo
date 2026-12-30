@@ -1542,9 +1542,15 @@ final class TrioRenderer {
         drawSignalColumn(c, width, height, bars, dots, fg, type, "", a);
     }
 
+    private static final float PAIR_WIDTH = 2.2f;
+
+    static int signalColumnWidth(int width, boolean pair) {
+        return pair ? Math.round(width / PAIR_WIDTH) : width;
+    }
+
     static int signalWidth(int height, int second, TrioAppearance a) {
         int single = outSignalWidth(height);
-        return a.parallelSignal && second >= 0 ? Math.round(single * 2.2f) : single;
+        return a.parallelSignal && second >= 0 ? Math.round(single * PAIR_WIDTH) : single;
     }
 
     static void drawSignalColumn(Canvas c, int width, int height, int bars, int dots, int fg,
@@ -1552,7 +1558,7 @@ final class TrioRenderer {
         boolean pair = a.parallelSignal && dots >= 0;
         boolean label = a.combinedSignal() && ((first != null && !first.isEmpty())
                 || (pair && second != null && !second.isEmpty()));
-        int column = pair ? Math.round(width / 2.2f) : width;
+        int column = signalColumnWidth(width, pair);
         drawColumn(c, column, height, bars, pair ? -1 : dots, fg, first, label, a);
         if (pair) {
             int save = c.save();

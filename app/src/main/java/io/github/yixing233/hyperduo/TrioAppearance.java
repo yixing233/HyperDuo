@@ -237,8 +237,7 @@ public final class TrioAppearance {
     public final boolean lowShowsValue;
     public final boolean shadeNative;
     public final boolean shadeDetails;
-    public final boolean shadePower;
-    public final boolean shadeTemp;
+    public final int readoutTop, readoutBottom;
     public final boolean capsuleCentered;
     public final boolean typeOnSignal;
     public final boolean inlineBolt;
@@ -272,7 +271,7 @@ public final class TrioAppearance {
     public final int[] outOrder;
     public final int typeWeight;
 
-    private TrioAppearance(TrioSettings c) {
+    private TrioAppearance(TrioSettings c, boolean header) {
         style = c.trioStyle;
         rect = c.trioStyle == Prefs.STYLE_RECT;
         capsule = c.trioStyle == Prefs.STYLE_CAPSULE;
@@ -309,16 +308,18 @@ public final class TrioAppearance {
         lowShowsValue = c.lowShowsValue;
         shadeNative = c.shadeNative;
         shadeDetails = c.shadeDetails;
-        shadePower = c.shadePower;
-        shadeTemp = c.shadeTemp;
         capsuleCentered = c.capsuleCentered;
         typeOnSignal = c.typeOnSignal;
         inlineBolt = c.inlineBolt;
         fontPath = c.fontPath == null ? "" : c.fontPath;
-        perfPower = c.perfPower;
-        perfTemp = c.perfTemp;
+        boolean custom = header && c.shadeDetails;
+        readoutTop = custom ? c.shadeTop : c.perfPower ? Prefs.READING_POWER : Prefs.READING_NONE;
+        int bottom = custom ? c.shadeBottom : c.perfTemp ? Prefs.READING_TEMP : Prefs.READING_NONE;
+        readoutBottom = bottom == readoutTop ? Prefs.READING_NONE : bottom;
+        perfPower = readoutTop == Prefs.READING_POWER || readoutBottom == Prefs.READING_POWER;
+        perfTemp = readoutTop == Prefs.READING_TEMP || readoutBottom == Prefs.READING_TEMP;
 
-        perfTempChargingOnly = c.perfTempChargingOnly;
+        perfTempChargingOnly = !custom && c.perfTempChargingOnly;
         perfScale = c.perfScale;
         perfWeight = c.perfWeight;
         glyphScale = c.glyphScale;
@@ -360,7 +361,7 @@ public final class TrioAppearance {
 
     /** The appearance of {@code cfg}, or of the shipped defaults when it is null. */
     public static TrioAppearance of(TrioSettings cfg) {
-        return new TrioAppearance(cfg == null ? TrioSettings.defaults() : cfg);
+        return new TrioAppearance(cfg == null ? TrioSettings.defaults() : cfg, false);
     }
 
     /**
@@ -590,19 +591,21 @@ public final class TrioAppearance {
     TrioAppearance forControlCenter(TrioSettings source) {
         if (!shadeDetails && !shadeNative) return this;
         TrioSettings copy = source.copy();
-        if (shadeDetails) {
-            copy.perfPower = shadePower;
-            copy.perfTemp = shadeTemp;
-            copy.perfTempChargingOnly = false;
-        }
         if (shadeNative) {
-            copy.signalMode = Prefs.SIGNAL_OUT_RING;
+            copy.signalMode = source.shadeSignal == Prefs.SHADE_PARALLEL
+                    ? Prefs.SIGNAL_PARALLEL : Prefs.SIGNAL_OUT_RING;
             copy.stackedSignal = true;
-            copy.dataSimOnly = false;
+            copy.dataSimOnly = source.shadeSignal == Prefs.SHADE_DATA;
+            if (source.shadeType != Prefs.SHADE_TYPE_AUTO) {
+                copy.mobileTypeMode = source.shadeType == Prefs.SHADE_TYPE_OFF
+                        ? Prefs.MOBILE_TYPE_OFF : Prefs.MOBILE_TYPE_OUT_RING;
+                copy.typeOnSignal = source.shadeType == Prefs.SHADE_TYPE_ABOVE;
+                copy.typeHideOnWifi = false;
+            }
             copy.trioStyle = Prefs.STYLE_RING;
             copy.glyphDx = copy.glyphDy = 0;
         }
-        return TrioAppearance.of(copy);
+        return new TrioAppearance(copy, true);
     }
 
     public boolean combinedSignal() {
@@ -664,16 +667,13 @@ public final class TrioAppearance {
         return Prefs.clamp(dotScale, Prefs.MIN_DOT_SCALE, Prefs.MAX_DOT_SCALE) / 100f;
     }
 
-    /**
-     * Whether the performance strip is drawn at all.
-     *
-     * <p>The two readouts share one view and one reserved strip, so this is the
-     * question every caller that mounts or measures that view has to ask - never
-     * {@link #perfPower} or {@link #perfTemp} alone. Either switch brings the
-     * view back; with both off it is taken away entirely.
-     */
+    /** Both rows share a view and release its reserved width together. */
     public boolean perfAnywhere() {
-        return perfPower || perfTemp;
+        return readoutTop != Prefs.READING_NONE || readoutBottom != Prefs.READING_NONE;
+    }
+
+    boolean usesReading(int kind) {
+        return readoutTop == kind || readoutBottom == kind;
     }
 
     /**

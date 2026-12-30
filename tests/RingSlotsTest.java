@@ -47,6 +47,7 @@ public final class RingSlotsTest {
     public static void main(String[] args) throws Exception {
         defaults(); encoding(); placement(); priority(); ownership(); lowPriority();
         dualSignal();
+        controlCenter();
         System.out.println("PASS: " + checks + " placement and ownership assertions");
         if (args.length == 0 || !"--logic-only".equals(args[0])) {
             pixels();
@@ -484,6 +485,49 @@ public final class RingSlotsTest {
         draw.invoke(null, c, level, false, 3, 4, new int[] {2, 4}, "5GA", 0xffff0000,
                 0xffffffff, TrioAppearance.of(s), r, null);
         g.dispose(); return image;
+    }
+
+    static void controlCenter() {
+        Bundle old = new Bundle();
+        old.putBoolean(Prefs.KEY_SHADE_DETAILS, true);
+        old.putBoolean(Prefs.KEY_SHADE_POWER, true);
+        old.putBoolean(Prefs.KEY_SHADE_TEMP, false);
+        TrioSettings upgraded = TrioSettings.fromBundle(old);
+        ok(upgraded.shadeTop == Prefs.READING_POWER && upgraded.shadeBottom == 0,
+                "upgrade fixed control center switches");
+        old.putInt(Prefs.KEY_SHADE_TOP, Prefs.READING_NONE);
+        old.putInt(Prefs.KEY_SHADE_BOTTOM, 999);
+        ok(!TrioAppearance.of(upgraded).forControlCenter(TrioSettings.fromBundle(old)).perfAnywhere(),
+                "empty and invalid rows never revive old readings");
+        for (int layout = 0; layout <= Prefs.SHADE_DATA; layout++) {
+            for (int type = 0; type <= Prefs.SHADE_TYPE_OFF; type++) {
+                TrioSettings s = base();
+                s.shadeNative = s.shadeDetails = s.perfPower = s.typeHideOnWifi = true;
+                s.shadeSignal = layout;
+                s.shadeType = type;
+                s.shadeTop = Prefs.READING_VOLTAGE;
+                s.shadeBottom = Prefs.READING_CURRENT;
+                TrioSettings delivered = TrioSettings.fromBundle(s.copy().toBundle(), base());
+                TrioAppearance bar = TrioAppearance.of(delivered);
+                TrioAppearance cc = bar.forControlCenter(delivered);
+                ok(cc.parallelSignal == (layout == Prefs.SHADE_PARALLEL)
+                        && cc.dataSimOnly == (layout == Prefs.SHADE_DATA), "header signal layout");
+                ok(cc.combinedSignal() == (type == Prefs.SHADE_TYPE_ABOVE)
+                        && cc.typeOutOfRing == (type == Prefs.SHADE_TYPE_ABOVE
+                            || type == Prefs.SHADE_TYPE_BESIDE), "header type placement");
+                ok(cc.readoutTop == Prefs.READING_VOLTAGE && cc.readoutBottom == Prefs.READING_CURRENT
+                        && cc.perfAnywhere(), "header rows survive transport");
+                ok(!bar.signalOutOfRing && bar.typeInRing && bar.typeHideOnWifi && bar.perfPower,
+                        "custom settings leave status bar alone");
+                delivered.shadeNative = false;
+                cc = TrioAppearance.of(delivered).forControlCenter(delivered);
+                ok(!cc.signalOutOfRing && cc.readoutTop == Prefs.READING_VOLTAGE,
+                        "independent readings without native battery");
+                delivered.shadeDetails = false;
+                bar = TrioAppearance.of(delivered);
+                ok(bar.forControlCenter(delivered) == bar, "turning off both overrides follows status bar");
+            }
+        }
     }
 
     static void dualSignal() {

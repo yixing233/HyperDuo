@@ -132,7 +132,7 @@ final class BatteryPresence {
                     : Math.round(temperature / 10f);
             final int current = currentNow(context);
             final float watts = wattsOf(current, voltage);
-            publish(attached, watts, whole);
+            publish(attached, watts, whole, current, voltage);
         } catch (RuntimeException ignored) {
             // Permissions/ROM differences must not crash SystemUI.
         }
@@ -188,7 +188,14 @@ final class BatteryPresence {
         return Math.abs(currentMicroAmps) * (voltageMilliVolts / 1000f) / 1000000f;
     }
 
-    private static void publish(boolean attached, float watts, int temperature) {
+    private static void publish(boolean attached, float watts, int temperature, int current, int voltage) {
+        final int amps = current == Integer.MIN_VALUE ? -1 : Math.round(Math.abs(current) / 10000f);
+        final int volts = voltage <= 0 ? -1 : Math.round(voltage / 10f);
+        final TrioAppearance header = TrioConfig.appearance(true);
+        final boolean detailsChanged = (amps != TrioState.sCentiAmps && header.usesReading(Prefs.READING_CURRENT))
+                || (volts != TrioState.sCentiVolts && header.usesReading(Prefs.READING_VOLTAGE));
+        TrioState.sCentiAmps = amps;
+        TrioState.sCentiVolts = volts;
         final boolean beforeAttached = TrioState.sChargingAttached;
         final float beforeWatts = TrioState.sChargePowerW;
         final int beforeTemperature = TrioState.sBatteryTempC;
@@ -200,7 +207,7 @@ final class BatteryPresence {
         // change on a device that cannot report power, and repaint the status
         // bar once every few seconds for nothing. Float.compare orders NaN
         // against itself as equal, which is what "did the reading move" means.
-        if (beforeAttached != attached
+        if (detailsChanged || beforeAttached != attached
                 || Float.compare(beforeWatts, TrioState.sChargePowerW) != 0
                 || beforeTemperature != TrioState.sBatteryTempC) {
             TrioHooks.invalidateHosts();
