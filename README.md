@@ -1,8 +1,8 @@
 # HyperDuo
 
-把 **Wi-Fi、移动信号和电量** 放进状态栏右上角的一个圆环。想再放下时间或第二张卡，可以换成胶囊。HyperDuo 是为 HyperOS 和 MIUI 设计的 LSPosed 模块，只作用于系统界面。
+把 **Wi-Fi、移动信号和电量** 放进状态栏右上角的一个圆环。想再放下时间或第二张卡，可以换成胶囊。HyperDuo 是一款面向 HyperOS 的 LSPosed 模块，只作用于系统界面。
 
-[下载最新版](https://github.com/yixing233/HyperDuo/releases/latest) · [安装](#安装) · [使用管理器](#使用管理器) · [版本记录](https://github.com/yixing233/HyperDuo/releases) · [反馈问题](https://github.com/yixing233/HyperDuo/issues)
+[下载最新版](https://github.com/yixing233/HyperDuo/releases/latest) · [支持范围](#支持范围) · [安装](#安装) · [使用管理器](#使用管理器) · [版本记录](https://github.com/yixing233/HyperDuo/releases) · [反馈问题](https://github.com/yixing233/HyperDuo/issues)
 
 | 圆环 ⇄ 原生电池 | 胶囊 ⇄ 原生电池 |
 | :---: | :---: |
@@ -10,9 +10,20 @@
 
 小米 14 实机录屏，截取状态栏并放慢播放。下拉控制中心时，功率、温度和闪电跟着电池一起移动。收起后，圆环或胶囊回到原位。
 
-## 安装
+## 支持范围
 
-需要运行 **Android 10 或更高版本**的 HyperOS / MIUI 设备，以及支持 **libxposed API 102** 的 LSPosed。完整回归使用小米 14、HyperOS 4、Android 17。其他机型和旧版系统的状态栏实现可能不同，部分功能可能无法使用。
+安装需要 **Android 10 及以上版本**和支持 **libxposed API 102** 的 LSPosed。完整回归测试使用小米 14（HyperOS 4，Android 17）。
+
+| 系统 | 维护计划 |
+| --- | --- |
+| **HyperOS 4** | 重点维护，优先修复问题。 |
+| **HyperOS 3** | 尽力兼容，根据反馈跟进具体问题。 |
+| **HyperOS 1、2** | 保留基础兼容，部分功能可能无法使用。 |
+| **MIUI** | 保留现有兼容代码，停止主动适配。 |
+
+不同系统的状态栏实现有差异。MIUI 上可能出现图标重叠、背景不透明或网络类型缺失。后续如果有对应设备可供验证，或社区提供经过实机验证的补丁，可以重新评估相关问题。
+
+## 安装
 
 1. 从 [Releases](https://github.com/yixing233/HyperDuo/releases/latest) 下载并安装 `HyperDuo-*.apk`。
 2. 在 LSPosed 管理器中启用 **HyperDuo**，作用域勾选 **系统界面**（`com.android.systemui`）。
