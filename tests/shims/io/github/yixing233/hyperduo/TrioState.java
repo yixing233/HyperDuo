@@ -29,6 +29,8 @@ final class TrioState {
     int level = 72;
     boolean charging;
     boolean quickCharging;
+    TrioRenderer.ChargeMotion motion;
+    TrioRenderer.ChargeMotion chargeFrame(TrioSettings cfg) { return motion; }
     boolean powerSave;
     boolean low;
     boolean wifiPresent = true;

@@ -158,7 +158,7 @@ Write-Source "$pkg/TrioRenderer.java" @'
 package io.github.yixing233.hyperduo;
 final class TrioRenderer {
  static void drawState(android.graphics.Canvas c,int w,int h,TrioState s,TrioSettings cfg){}
- static boolean designTransform(float w,float h,TrioAppearance a,float[] t){throw new AssertionError("not a geometry test");}
+ static boolean designTransform(float w,float h,TrioAppearance a,float[] t,boolean live,boolean charging){throw new AssertionError("not a geometry test");}
 }
 '@
 Write-Source "$pkg/Refl.java" @'

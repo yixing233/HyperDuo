@@ -541,6 +541,11 @@ public final class TrioZones {
      */
     public static float[] viewTransform(int width, int height, float inset,
                                         TrioAppearance appearance) {
+        return viewTransform(width, height, inset, appearance, false);
+    }
+
+    static float[] viewTransform(int width, int height, float inset,
+                                 TrioAppearance appearance, boolean charging) {
         if (width <= 0 || height <= 0 || appearance == null) {
             return null;
         }
@@ -552,7 +557,7 @@ public final class TrioZones {
             return null;
         }
         final float[] t = new float[3];
-        if (!TrioRenderer.designTransform(innerW, innerH, appearance, t)) {
+        if (!TrioRenderer.designTransform(innerW, innerH, appearance, t, false, charging)) {
             return null;
         }
         t[1] += pad;

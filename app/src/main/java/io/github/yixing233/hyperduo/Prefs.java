@@ -1171,6 +1171,18 @@ public final class Prefs {
     public static final boolean DEF_TYPE_ON_SIGNAL = false;
     public static final String KEY_INLINE_BOLT = "inline_bolt";
     public static final boolean DEF_INLINE_BOLT = false;
+    public static final int BOLT_FOLLOW = 0, BOLT_CONTOUR = 1, BOLT_INLINE = 2,
+            BOLT_COLOR = 3, BOLT_NATIVE = 4, BOLT_OUTSIDE = 5;
+    public static final int MIN_BOLT_GAP = 0, MAX_BOLT_GAP = 8;
+    public static final int DEF_BOLT_MODE = BOLT_FOLLOW, DEF_BOLT_GAP = 3;
+    public static final boolean DEF_BOLT_ANIMATION = true;
+    public static final int DEF_COLOR_QUICK_ON_DARK = 0xFFFFBA28;
+    public static final int DEF_COLOR_QUICK_ON_LIGHT = 0xFFB36B00;
+    public static final String KEY_BOLT_MODE = "bolt_mode";
+    public static final String KEY_BOLT_GAP = "bolt_gap";
+    public static final String KEY_BOLT_ANIMATION = "bolt_animation";
+    public static final String KEY_COLOR_QUICK_ON_DARK = "color_quick_on_dark";
+    public static final String KEY_COLOR_QUICK_ON_LIGHT = "color_quick_on_light";
     public static final boolean DEF_TYPE_HIDE_ON_WIFI = false;
     /**
      * Size of the ring's level-dot rows, as a percentage of the bead the stroke implies.

@@ -47,7 +47,7 @@ $prefs = [System.IO.File]::ReadAllText($prefsPath)
 # matches the style-keyed call and still rejects the rectangular rewrite
 # (inkScale(w, h, rect)) that would silently mis-fit the capsule.
 if (![regex]::IsMatch($renderer,
-        'inkScale\(w, h, appearance\.style\) \* \(liveHost \? Math.min\(1f, zoom\) : zoom\)')) {
+        '(?s)float fit = inkScale\(w, h, appearance\.style\);.*?fit \* \(liveHost \? Math.min\(1f, zoom\) : zoom\)')) {
     throw 'the overall-size fit is no longer multiplied into the drawing scale'
 }
 

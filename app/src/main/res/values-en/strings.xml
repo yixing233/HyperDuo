@@ -152,8 +152,23 @@
     <string name="color_on_light">Light background</string>
     <string name="color_dialog_summary">Set the color used when the status bar sits on a dark or a light background.</string>
     <string name="color_reset">Reset to default</string>
-    <string name="color_reset_summary">Restore the three state colors to their factory presets.</string>
-    <string name="color_reset_dialog_summary">All three state colors go back to their factory presets; your custom colors will be overwritten.</string>
+    <string name="color_reset_summary">Restore all state colors to their defaults.</string>
+    <string name="color_reset_dialog_summary">This replaces your custom state colors with the defaults.</string>
+    <string name="bolt_style">Charging indicator</string>
+    <string name="bolt_follow">Follow layout</string>
+    <string name="bolt_contour">Outline bolt</string>
+    <string name="bolt_inline">Inline bolt</string>
+    <string name="bolt_native">System bolt</string>
+    <string name="bolt_outside">Outside bolt</string>
+    <string name="bolt_outside_hint">Draws a separate bolt to the right, keeping the digits and outline intact.</string>
+    <string name="bolt_color">Color only</string>
+    <string name="bolt_contour_hint">The right edge opens around the bolt while charging.</string>
+    <string name="bolt_inline_hint">Places the bolt beside the percentage, or on the outline if no percentage is shown inside.</string>
+    <string name="bolt_color_hint">Uses the outline color to distinguish charging and fast charging.</string>
+    <string name="bolt_gap">Bolt spacing</string>
+    <string name="bolt_gap_summary">Space between the bolt and the outline or digits.</string>
+    <string name="bolt_animation">Animate charging changes</string>
+    <string name="color_quick_title">Fast charging color</string>
     <string name="color_reset_confirm">Reset</string>
 
     <string name="low_threshold_title">Low battery threshold</string>

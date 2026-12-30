@@ -470,7 +470,8 @@ final class TrioState {
     View host;
 }
 final class TrioRenderer {
-    static boolean designTransform(int w, int h, TrioAppearance a, float[] transform) {
+    static boolean designTransform(int w, int h, TrioAppearance a, float[] transform,
+                                   boolean live, boolean charging) {
         throw new AssertionError("handoff must not perform drawing geometry");
     }
 }

@@ -64,9 +64,25 @@ Write-Source 'android/view/ViewParent.java' @'
 package android.view;
 public interface ViewParent {}
 '@
+Write-Source 'android/graphics/Matrix.java' @'
+package android.graphics;
+public class Matrix {
+ public float x;
+ public Matrix(){}
+ public Matrix(Matrix other){set(other);}
+ public void set(Matrix other){x=other.x;}
+ public void setTranslate(float dx,float dy){x=dx;}
+ public void postTranslate(float dx,float dy){x+=dx;}
+}
+'@
 Write-Source 'android/view/View.java' @'
 package android.view;
+import android.graphics.Matrix;
 public class View {
+ Matrix animation;
+ public Matrix getAnimationMatrix(){return animation;}
+ public void setAnimationMatrix(Matrix m){animation=m==null?null:new Matrix(m);}
+ public float animX(){return animation==null?0:animation.x;}
  public View getResources(){return this;} public View getDisplayMetrics(){return this;}
  public float density=2.5f;
  public int widthPixels=1200;
@@ -157,6 +173,7 @@ final class TrioHooks {
  static PerfLabel findPerfLabel(ViewGroup row){return ((Row)row).perf;}
  static OutTypeLabel findOutTypeLabel(ViewGroup row){return ((Row)row).type;}
  static View hostIn(ViewGroup row){return ((Row)row).meter;}
+ static float ringSpan(View host, TrioAppearance a){return host.getHeight();}
  static View meterIn(View host,ViewGroup row){return ((Row)row).meter;}
  static int leftMargin=7,rightMargin=5;
  static boolean islandHideBattery(){return false;}
@@ -230,7 +247,7 @@ final class TrioAppearance {
 }
 '@
 $morph=[IO.File]::ReadAllText((Join-Path $trio 'ShadeMorph.java'))
-$motionMethods=@('static void align(View source)','private void placeRow()') | ForEach-Object {
+$motionMethods=@('static void align(View source)','private static final class StripMotion','private void placeRow()') | ForEach-Object {
     $m=[regex]::Match($morph,'(?s)'+[regex]::Escape($_)+'[^{}]* \{.*?\n    \}')
     if(!$m.Success){throw "Missing transition method: $_"}
     $m.Value
@@ -238,6 +255,7 @@ $motionMethods=@('static void align(View source)','private void placeRow()') | F
 Write-Source 'io/github/yixing233/hyperduo/ShadeMorph.java' @"
 package io.github.yixing233.hyperduo;
 import android.view.*;
+import android.graphics.Matrix;
 import static io.github.yixing233.hyperduo.ShadeGeometry.*;
 import static io.github.yixing233.hyperduo.Os4LayoutTest.*;
 final class ShadeMorph {
@@ -248,12 +266,18 @@ final class ShadeMorph {
  final TrioAppearance a=new TrioAppearance(Prefs.OUT_DEFAULT_ORDER);
  final ViewGroup row=new ViewGroup(),meter=new ViewGroup();
  final View icon=new View();
+ final View signal=new View(),perf=new View();
+ final StripMotion strip;
  View panel;
- float rowX,meterX,readoutOffset,shift,restRight,startRight,endRight;
+ float rowX,readoutOffset,restRight,startRight,endRight;
  ShadeMorph(ViewGroup root,float offset){
   root.tx=offset;
   row.parent=root;
   meter.parent=row;
+  row.children=new View[]{meter,signal,perf};
+  Matrix base=new Matrix();
+  base.setTranslate(7,0);perf.setAnimationMatrix(base);
+  strip=new StripMotion(row,meter);
   ViewGroup wrapper=new ViewGroup();
   wrapper.parent=meter;
   icon.parent=wrapper;
@@ -279,8 +303,8 @@ final class ShadeMorph {
      near("battery follows common edge",m.panel.tx+m.row.tx+m.meter.tx,dx);
      near("both readings retain their baseline",m.row.ty,0);
     }
-    float x=real.panel.tx+real.row.tx;
-    near("no double image in header crossfade",fake.panel.tx+fake.row.tx,x);
+    float x=real.panel.tx+real.row.tx+real.signal.animX();
+    near("no double image in header crossfade",fake.panel.tx+fake.row.tx+fake.signal.animX(),x);
     ok("readout moves continuously toward expanded position",x<=previous+.001f && (frame==0 || previous-x<3));
     if(frame==0)near("start at status bar readout",x,50+travel);
     if(frame==100)near("end at system readout",x,0);
@@ -288,6 +312,37 @@ final class ShadeMorph {
    }
    real.panel.tx=50;fake.panel.tx=98;
    real.row.tx=fake.row.tx=0;
+  }
+  // At 91% on the Xiaomi 14 the 84px native slot becomes a 116px capsule.
+  // Trace the outside stroke against the last signal bar, including reversals.
+  near("ring retains native gap",stripOffset(84,84,54,0,false),0);
+  near("capsule overhang",stripOffset(84,116,104,0,false),-26);
+  for(boolean rtl:new boolean[]{false,true})for(int width:new int[]{84,116,146,204,236})
+  for(int dx:new int[]{-18,0,18}){
+   float ink=width*.91f;
+   float travel=stripOffset(84,width,ink,dx,rtl);
+   for(int frame=0;frame<=112;frame++){
+    position=target=(frame<=56?frame:112-frame)/100f;
+    float t=outlineProgress(position);
+    float center=mix(84-width*.5f+dx,84*.476f,t);
+    float radius=mix(ink,84*.75f+1.4f,t)*.5f;
+    for(ShadeMorph m:rows){
+     m.readoutOffset=travel;
+     m.placeRow();
+     float shift=m.signal.animX();
+     float gap=rtl ? 84+shift-(center+radius) : center-radius-shift;
+     ok("outside signal clears painted edge through reversal",gap>=-.002f);
+     near("meter stays in overlay bounds",m.meter.tx+m.meter.animX(),0);
+     near("readings follow the signal with original transform",m.perf.animX(),shift+7);
+     if(frame==56)ok("native signal matrix restored",m.signal.getAnimationMatrix()==null);
+    }
+   }
+  }
+  for(ShadeMorph m:rows){
+   m.strip.move(-162);
+   m.strip.move(0);
+   near("cancel restores native reading transform",m.perf.animX(),7);
+   ok("cancel releases signal transform",m.signal.getAnimationMatrix()==null);
   }
   rows.clear();
  }
@@ -375,9 +430,11 @@ public class Os4LayoutTest {
    ok("settled row has no ongoing callbacks",nativeRow.tree.listener==null);
    near("native padding honoured",nativeRow.tx,0);
    near("original alpha restored",speed.alpha,0.65f);
-   nativeRow._islandMonitor.width=40;
+   // A 4dp overshoot can reach the speed label even when the resting island cannot.
+   nativeRow._islandMonitor.width=130-pad-8;
    TrioHooks.guard(nativeRow);
-   near("an icon crossing the island clears without repositioning its neighbour",speed.alpha,0);
+   near("icon within island spring range clears",speed.alpha,0);
+   near("neighbour outside spring range stays visible",dnd.alpha,1);
    near("native translation stays intact",nativeRow.tx,0);
    nativeRow._islandMonitor.width=0;TrioHooks.guard(nativeRow);
    near("island release restores the speed label",speed.alpha,0.65f);
@@ -429,6 +486,25 @@ public class Os4LayoutTest {
   near("live performance digits never move type",r.type.visualLeft(),x);
   icons._islandMonitor.width=60;TrioHooks.layout(r);
   near("island boundary is not a translation",r.type.visualLeft(),x);
+  {
+   // Xiaomi 14: 379px icon row, 262px of it covered by two islands,
+   // then up to 12px more during the release spring.
+   TrioHooks.Row pair=row();
+   Icons bar=(Icons)pair.mStatusIcon;
+   bar.layout(0,0,379,88);bar.density=3;
+   pair.layout(0,0,491,88);pair.meter.layout(379,0,491,88);
+   pair.type.visibility=View.GONE;
+   pair.signal.mw=119;pair.signal.mh=53;
+   pair.perf.stable=54;
+   bar._islandMonitor.width=262;
+   TrioHooks.reserve(pair);TrioHooks.layout(pair);
+   ok("dual SIM columns still present with two islands",pair.signal.alpha==1);
+   near("4dp spring plus 1dp separation",pair.signal.visualLeft(),262+12+3);
+   bar._islandMonitor.width=0;
+   TrioHooks.reserve(pair);TrioHooks.layout(pair);
+   near("full signal width after the island leaves",pair.signal.sx,1);
+   near("power returns after the island leaves",pair.perf.alpha,1);
+  }
   icons._islandMonitor.width=100;TrioHooks.layout(r);bounded(r,100);
   ok("width pressure drops the lowest priority item",r.type.alpha==0 && r.signal.alpha==1 && r.perf.alpha==1);
   near("survivors fit at their original size",r.signal.sx,1);
@@ -478,7 +554,8 @@ public class Os4LayoutTest {
    icons.setPadding(rtl==0?2:4,0,rtl==0?4:2,0);
    for(View v:views(r))v.visibility=View.VISIBLE;
    icons.layout(0,0,width,40);icons._islandMonitor.width=boundary;
-   TrioHooks.reserve(r);TrioHooks.layout(r);bounded(r,Math.max(2,boundary));
+   TrioHooks.reserve(r);TrioHooks.layout(r);
+   bounded(r,boundary==0?2:boundary+13);
   }
   System.out.println("PASS: OS4 strip / "+checks+" assertions (production layout and reserve methods, simulated Views)");
  }

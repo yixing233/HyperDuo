@@ -1197,15 +1197,19 @@ final class TrioHooks {
                         try {
                             final TrioAppearance a = TrioConfig.appearance();
                             final float growth = Math.max(1f, a.glyphFit());
-                            if (!a.glyph || islandHideBattery() || nativeHeader(view) || (!a.capsule && growth == 1f)) {
+                            if (!a.glyph || islandHideBattery() || nativeHeader(view)) {
                                 return result;
                             }
+                            TrioState state = a.boltMode == Prefs.BOLT_OUTSIDE ? stateFor(view) : null;
+                            boolean outside = state != null && state.measureOutside();
+                            if (!outside && !a.capsule && growth == 1f) return result;
                             // Start from this native pass every time. Only the part above
                             // 100% changes measurement. Smaller sizes stay inside the box.
                             final int height = Math.round(view.getMeasuredHeight() * growth);
                             if (height <= 0) return result;
                             TrioGeometry.setCapsuleLength(a.capsuleLength);
-                            final int width = a.capsule ? TrioGeometry.capHostWidthPx(height)
+                            final int width = outside ? a.outsideHostWidth(height, view.getMeasuredWidth())
+                                    : a.capsule ? TrioGeometry.capHostWidthPx(height)
                                     : Math.max(view.getMeasuredWidth(), height);
                             final int tall = a.capsule ? TrioGeometry.capHostHeightPx(height) : height;
                             final Method setter = sSetMeasuredDimension;
@@ -4944,6 +4948,16 @@ final class TrioHooks {
                 stripInset(container, appearance, order, widths, rtl));
     }
 
+    private static float ringSpan(View host, TrioAppearance a) {
+        if (a.boltMode == Prefs.BOLT_OUTSIDE) {
+            TrioState state = stateFor(host);
+            if (state != null && state.outsideSpace) {
+                return host.getHeight() * (1f + a.outsideWidth() / TrioGeometry.INK_W);
+            }
+        }
+        return host.getHeight();
+    }
+
     /** Offset the anchor and charge the native row for exactly the painted span. */
     private static float stripInset(ViewGroup row, TrioAppearance a, int[] order, int[] widths,
                                     boolean rtl) {
@@ -4957,7 +4971,7 @@ final class TrioHooks {
         // whose final translation is maintained by MeterOffset before draw.
         final float dx = meter == null || a.glyphDx == 0 ? 0f : meter.getTranslationX();
         final float width = host.getWidth();
-        final float ink = (a.capsule ? width : Math.min(width, host.getHeight()))
+        final float ink = (a.capsule ? width : Math.min(width, ringSpan(host, a)))
                 * Math.min(1f, a.glyphFit());
         int first = 0;
         while (first < widths.length && widths[first] == 0) first++;
@@ -5132,7 +5146,11 @@ final class TrioHooks {
             }
             final Object value = Refl.invoke(width, monitor);
             final int px = (value instanceof Integer) ? (Integer) value : 0;
-            return (px > 0) ? px : 0;
+            // The second island can spring ~4dp past the monitor's resting edge
+            // (#4). Keep another dp clear for both the native row and our strip.
+            if (px <= 0) return 0;
+            float density = iconContainer.getResources().getDisplayMetrics().density;
+            return Math.min(iconContainer.getWidth(), (int) Math.ceil(px + 5f * density));
         } catch (Throwable ignored) {
             // Retain normal strip placement when this ROM exposes no monitor.
             return 0;
@@ -5184,7 +5202,7 @@ final class TrioHooks {
         if (debugLog()) {
             log(LOG_INFO, "out type: reserved " + reserve + "px, icon padding "
                     + saved[0] + "/" + saved[1] + " -> " + left + "/" + right
-                    + ", icons w=" + icons.getWidth());
+                    + ", icons w=" + icons.getWidth() + ", island end=" + islandBoundaryPx(icons));
         }
     }
 

@@ -56,6 +56,7 @@ public final class TrioPreviewView extends View {
     private TrioSettings settings = TrioSettings.defaults();
     private int level = 72;
     private boolean charging;
+    private final TrioRenderer.ChargeMotion chargeMotion = new TrioRenderer.ChargeMotion();
     private boolean quickCharging;
     private boolean powerSave;
     private boolean low;
@@ -277,7 +278,7 @@ public final class TrioPreviewView extends View {
             // the glyph's thirds do not describe them.
             return null;
         }
-        final float[] t = zoneTransform(getWidth(), getHeight(), inset, settings);
+        final float[] t = zoneTransform(getWidth(), getHeight(), inset, settings, charging);
         if (t == null) {
             return null;
         }
@@ -298,7 +299,7 @@ public final class TrioPreviewView extends View {
         TrioAppearance a = TrioAppearance.of(settings);
         int sims = 0;
         if (slotLevels != null) for (int signal : slotLevels) if (signal >= 0) sims++;
-        return TrioZones.batteryRingAt(zoneTransform(getWidth(), getHeight(), inset, settings),
+        return TrioZones.batteryRingAt(zoneTransform(getWidth(), getHeight(), inset, settings, charging),
                 a, a.ring(level, charging, wifiLevel, mobileType, sims), x, y);
     }
 
@@ -322,6 +323,11 @@ public final class TrioPreviewView extends View {
      *              {@link #setInset} takes it
      */
     public static float[] zoneTransform(int width, int height, float inset, TrioSettings settings) {
+        return zoneTransform(width, height, inset, settings, false);
+    }
+
+    private static float[] zoneTransform(int width, int height, float inset, TrioSettings settings,
+                                         boolean charging) {
         if (settings == null) {
             return null;
         }
@@ -330,7 +336,7 @@ public final class TrioPreviewView extends View {
         // one is drawn.
         TrioGeometry.setCapsuleLength(settings.capsuleLength);
         final float[] t = TrioZones.viewTransform(width, height, previewInset(inset),
-                TrioAppearance.of(settings));
+                TrioAppearance.of(settings), charging);
         if (t != null) {
             t[1] += previewOffset(settings.glyphDx, width, height);
             t[2] += previewOffset(settings.glyphDy, width, height);
@@ -415,9 +421,15 @@ public final class TrioPreviewView extends View {
             // the level IS the scene's statement about connectivity, which is exactly the
             // conflation the renderer had to stop making on the bar. Kept here because in a
             // scene it is not a conflation: nothing else knows.
+            boolean animate = TrioRenderer.ChargeMotion.enabled(settings)
+                    && android.animation.ValueAnimator.areAnimatorsEnabled();
+            if (!animate) chargeMotion.reset();
+            else if (chargeMotion.update(charging, quickCharging, android.os.SystemClock.uptimeMillis())) {
+                postInvalidateOnAnimation();
+            }
             TrioRenderer.drawInto(canvas, innerW, innerH, level, charging, quickCharging,
                     powerSave, low, wifiLevel, mobileLevel, slotLevels, mobileType, foreground,
-                    settings, false, wifiLevel >= 0);
+                    settings, false, wifiLevel >= 0, false, null, animate ? chargeMotion : null);
         }
         canvas.restoreToCount(save);
 
@@ -440,7 +452,7 @@ public final class TrioPreviewView extends View {
      * columns plus the bar - and every one of them is drawn.
      */
     private void drawZoneOutline(Canvas canvas) {
-        final float[] t = zoneTransform(getWidth(), getHeight(), inset, settings);
+        final float[] t = zoneTransform(getWidth(), getHeight(), inset, settings, charging);
         if (t == null) {
             return;
         }

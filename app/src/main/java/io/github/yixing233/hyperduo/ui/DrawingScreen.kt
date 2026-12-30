@@ -726,7 +726,9 @@ private fun placementSummary(part: TrioSettingsPart, s: TrioSettings, a: TrioApp
         }
         TrioSettingsPart.Value -> if (!a.value) native else placement ?:
             if (emptyCapsule) stringResource(R.string.drawing_hint_right) else native
-        TrioSettingsPart.Bolt -> placement ?: when {
+        TrioSettingsPart.Bolt -> if (a.boltMode != Prefs.BOLT_FOLLOW) {
+            stringResource(boltStyles[a.boltMode])
+        } else placement ?: when {
             a.ring && a.inlineBolt -> stringResource(R.string.summary_inline)
             emptyCapsule && a.value -> stringResource(R.string.drawing_hint_right)
             else -> native

@@ -33,6 +33,17 @@ final class ShadeGeometry {
         return from + (to - from) * t;
     }
 
+    static float outlineProgress(float position) {
+        return ramp(position, .035f, .56f);
+    }
+
+    // The source bitmap and the native icon share their right edge. Only
+    // displace the adjacent strip by the part of the outline outside the icon.
+    static float stripOffset(float iconWidth, float bitmapWidth, float inkWidth, float dx, boolean rtl) {
+        if (rtl) return Math.max(0f, dx + (inkWidth - bitmapWidth) * .5f);
+        return Math.min(0f, dx + iconWidth - (bitmapWidth + inkWidth) * .5f);
+    }
+
     static float ramp(float x, float begin, float end) {
         float t = Math.max(0f, Math.min(1f, (x - begin) / (end - begin)));
         return t * t * (3f - 2f * t);

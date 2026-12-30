@@ -57,7 +57,7 @@ $zones = [System.IO.File]::ReadAllText($zonesPath)
 # triple rather than deriving a design-space point of its own.
 
 if (![regex]::IsMatch($renderer,
-        'designTransform\(w, h, appearance, transform, liveHost\)')) {
+        'designTransform\(w, h, appearance, transform, liveHost, charge\)')) {
     throw 'drawInto no longer takes its transform from designTransform'
 }
 if (![regex]::IsMatch($renderer,
@@ -86,7 +86,7 @@ if (![regex]::IsMatch($zones, 'static float\[\] viewTransform\(int width, int he
 $previewPath = Join-Path $trio 'TrioPreviewView.java'
 $preview = [System.IO.File]::ReadAllText($previewPath)
 if (![regex]::IsMatch($preview,
-        'TrioZones\.viewTransform\(width, height, previewInset\(inset\),\s*TrioAppearance\.of\(settings\)\);')) {
+        'TrioZones\.viewTransform\(width, height, previewInset\(inset\),\s*TrioAppearance\.of\(settings\), charging\);')) {
     throw 'the preview no longer defers to TrioZones.viewTransform, so the two mappings can drift'
 }
 foreach ($axis in 'x','y') {

@@ -458,6 +458,7 @@ internal fun geometrySliders(): List<SliderSpec> {
             write = { r, v -> r.setBoltScale(v) },
             titleRes = { R.string.bolt_scale_title },
             summaryRes = { R.string.bolt_scale_summary },
+            visible = { it.boltMode == Prefs.BOLT_FOLLOW || it.integratedBolt() },
             // Gated on the bolt being PLACED, not on drawsBolt(): that predicate folds in
             // whether charging is happening right now, so gating on it would grey the row out
             // every time the charger was unplugged - which is exactly when nobody is looking
@@ -467,6 +468,19 @@ internal fun geometrySliders(): List<SliderSpec> {
                 listOf(a.glyph to R.string.master_title, a.hasBolt() to R.string.bolt_scale_placed_hint)
             },
             suffix = "%",
+        ),
+        SliderSpec(
+            group = GeometryGroup.Type,
+            part = bolt,
+            min = Prefs.MIN_BOLT_GAP,
+            max = Prefs.MAX_BOLT_GAP,
+            read = { it.boltGap },
+            write = { r, v -> r.setBoltGap(v) },
+            titleRes = { R.string.bolt_gap },
+            summaryRes = { R.string.bolt_gap_summary },
+            visible = { it.integratedBolt() },
+            enabled = { it.glyph },
+            hints = { listOf(it.glyph to R.string.master_title) },
         ),
         /**
          * The ring's level-dot size - one row for both the top and the bottom row.
@@ -732,7 +746,7 @@ internal fun slidersForEditor(part: TrioSettingsPart): List<SliderSpec> = when (
  */
 internal fun roleColorsForPart(part: TrioZones.Part): List<RoleColor> = when (part) {
     TrioZones.Part.VALUE -> listOf(RoleColor.Low, RoleColor.Critical)
-    TrioZones.Part.BOLT -> listOf(RoleColor.Charging)
+    TrioZones.Part.BOLT -> listOf(RoleColor.Charging, RoleColor.Quick)
     else -> emptyList()
 }
 
@@ -822,8 +836,12 @@ internal fun PartSettingsContent(
     val a = TrioAppearance.of(settings)
     val rows = slidersForEditor(part).filter { it.visible(a) }
     val controls = contentControlsFor(part)
-    val colors = if (part == TrioSettingsPart.Colors) RoleColor.entries
-        else part.part?.let(::roleColorsForPart).orEmpty()
+    val colorOnly = a.boltMode == Prefs.BOLT_COLOR
+    val colors = when {
+        part == TrioSettingsPart.Colors -> RoleColor.entries
+        part == TrioSettingsPart.Bolt && !a.integratedBolt() && !colorOnly -> listOf(RoleColor.Charging)
+        else -> part.part?.let(::roleColorsForPart).orEmpty()
+    }
     controls.forEach { control -> ContentControlRow(control, settings, update, ringSettings) }
     if (part == TrioSettingsPart.Battery && a.capsule) {
         CapsuleContainerRows(settings, update)
@@ -837,7 +855,7 @@ internal fun PartSettingsContent(
         )
     }
 
-    if (colors.isNotEmpty()) {
+    if (colors.isNotEmpty() && !(part == TrioSettingsPart.Bolt && colorOnly)) {
         SwitchPreference(
             checked = a.roleColors,
             title = stringResource(R.string.color_role_title),
@@ -883,10 +901,8 @@ internal fun PartSettingsContent(
                     Swatch(colorFor(settings, role, onDark = false))
                 }
             },
-            // Gated on the same two switches the colour page uses: with
-            // per-role colours off these values are not read at all, so
-            // editing them here would change nothing on screen.
-            enabled = a.glyph && a.roleColors,
+            enabled = a.glyph && (a.roleColors || (colorOnly &&
+                (role == RoleColor.Charging || role == RoleColor.Quick))),
             onClick = { onEditColor(role) },
         )
     }

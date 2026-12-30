@@ -246,6 +246,7 @@ private fun SectionTitle(title: String) {
 internal enum class RoleColor(val labelRes: Int) {
     Low(R.string.color_low_title),
     Charging(R.string.color_charging_title),
+    Quick(R.string.color_quick_title),
     Critical(R.string.color_critical_title),
 }
 
@@ -638,6 +639,10 @@ fun SettingsScreen(repository: SettingsRepository) {
                                 RoleColor.Charging ->
                                     if (onDark) repo.setColorChargingOnDark(argb)
                                     else repo.setColorChargingOnLight(argb)
+
+                                RoleColor.Quick ->
+                                    if (onDark) repo.setQuickOnDark(argb)
+                                    else repo.setQuickOnLight(argb)
                             }
                         }
                     },
@@ -2255,6 +2260,7 @@ internal fun colorFor(settings: TrioSettings, role: RoleColor, onDark: Boolean):
         RoleColor.Critical -> if (onDark) settings.criticalOnDark else settings.criticalOnLight
         RoleColor.Low -> if (onDark) settings.lowOnDark else settings.lowOnLight
         RoleColor.Charging -> if (onDark) settings.chargingOnDark else settings.chargingOnLight
+        RoleColor.Quick -> if (onDark) settings.quickOnDark else settings.quickOnLight
     }
 
 /** Signal levels the preview shows; the middle of each range. */

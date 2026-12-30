@@ -224,6 +224,11 @@ public final class TrioSettings {
     public boolean capsuleCentered;
     public boolean typeOnSignal;
     public boolean inlineBolt;
+    public int boltMode;
+    public int boltGap;
+    public boolean boltAnimation;
+    public int quickOnDark;
+    public int quickOnLight;
     /**
      * Absolute path of the user's font file, or "" for the system face.
      *
@@ -377,6 +382,11 @@ public final class TrioSettings {
         s.capsuleCentered = Prefs.DEF_CAPSULE_CENTERED;
         s.typeOnSignal = Prefs.DEF_TYPE_ON_SIGNAL;
         s.inlineBolt = Prefs.DEF_INLINE_BOLT;
+        s.boltMode = Prefs.DEF_BOLT_MODE;
+        s.boltGap = Prefs.DEF_BOLT_GAP;
+        s.boltAnimation = Prefs.DEF_BOLT_ANIMATION;
+        s.quickOnDark = Prefs.DEF_COLOR_QUICK_ON_DARK;
+        s.quickOnLight = Prefs.DEF_COLOR_QUICK_ON_LIGHT;
         s.fontPath = Prefs.DEF_FONT_PATH;
         s.dotScale = Prefs.DEF_DOT_SCALE;
         s.outOrder = Prefs.OUT_DEFAULT_ORDER.clone();
@@ -582,6 +592,13 @@ public final class TrioSettings {
                 Prefs.DEF_TYPE_ON_SIGNAL);
         s.inlineBolt = p.getBoolean(Prefs.KEY_INLINE_BOLT,
                 Prefs.DEF_INLINE_BOLT);
+        s.boltMode = Prefs.clamp(p.getInt(Prefs.KEY_BOLT_MODE, Prefs.DEF_BOLT_MODE),
+                Prefs.BOLT_FOLLOW, Prefs.BOLT_OUTSIDE);
+        s.boltGap = Prefs.clamp(p.getInt(Prefs.KEY_BOLT_GAP, Prefs.DEF_BOLT_GAP),
+                Prefs.MIN_BOLT_GAP, Prefs.MAX_BOLT_GAP);
+        s.boltAnimation = p.getBoolean(Prefs.KEY_BOLT_ANIMATION, Prefs.DEF_BOLT_ANIMATION);
+        s.quickOnDark = p.getInt(Prefs.KEY_COLOR_QUICK_ON_DARK, Prefs.DEF_COLOR_QUICK_ON_DARK);
+        s.quickOnLight = p.getInt(Prefs.KEY_COLOR_QUICK_ON_LIGHT, Prefs.DEF_COLOR_QUICK_ON_LIGHT);
         s.fontPath = readFontPath(p.getString(Prefs.KEY_FONT_PATH, Prefs.DEF_FONT_PATH));
         s.dotScale = Prefs.clamp(
                 readStyledInt(p, Prefs.KEY_DOT_SCALE, Prefs.DEF_DOT_SCALE, s.trioStyle),
@@ -995,6 +1012,11 @@ public final class TrioSettings {
         s.capsuleCentered = capsuleCentered;
         s.typeOnSignal = typeOnSignal;
         s.inlineBolt = inlineBolt;
+        s.boltMode = boltMode;
+        s.boltGap = boltGap;
+        s.boltAnimation = boltAnimation;
+        s.quickOnDark = quickOnDark;
+        s.quickOnLight = quickOnLight;
         s.fontPath = fontPath;
         s.dotScale = dotScale;
         s.outOrder = outOrder == null ? Prefs.OUT_DEFAULT_ORDER.clone() : outOrder.clone();
@@ -1100,6 +1122,11 @@ public final class TrioSettings {
             case Prefs.KEY_CAPSULE_CENTERED: capsuleCentered = src.capsuleCentered; return true;
             case Prefs.KEY_TYPE_ON_SIGNAL: typeOnSignal = src.typeOnSignal; return true;
             case Prefs.KEY_INLINE_BOLT: inlineBolt = src.inlineBolt; return true;
+            case Prefs.KEY_BOLT_MODE: boltMode = src.boltMode; return true;
+            case Prefs.KEY_BOLT_GAP: boltGap = src.boltGap; return true;
+            case Prefs.KEY_BOLT_ANIMATION: boltAnimation = src.boltAnimation; return true;
+            case Prefs.KEY_COLOR_QUICK_ON_DARK: quickOnDark = src.quickOnDark; return true;
+            case Prefs.KEY_COLOR_QUICK_ON_LIGHT: quickOnLight = src.quickOnLight; return true;
             case Prefs.KEY_FONT_PATH: fontPath = src.fontPath; return true;
             case Prefs.KEY_DOT_SCALE: dotScale = src.dotScale; return true;
             case Prefs.KEY_OUT_ORDER:
@@ -1278,6 +1305,13 @@ public final class TrioSettings {
                 Prefs.DEF_TYPE_ON_SIGNAL);
         s.inlineBolt = bundle.getBoolean(Prefs.KEY_INLINE_BOLT,
                 Prefs.DEF_INLINE_BOLT);
+        s.boltMode = Prefs.clamp(bundle.getInt(Prefs.KEY_BOLT_MODE, Prefs.DEF_BOLT_MODE),
+                Prefs.BOLT_FOLLOW, Prefs.BOLT_OUTSIDE);
+        s.boltGap = Prefs.clamp(bundle.getInt(Prefs.KEY_BOLT_GAP, Prefs.DEF_BOLT_GAP),
+                Prefs.MIN_BOLT_GAP, Prefs.MAX_BOLT_GAP);
+        s.boltAnimation = bundle.getBoolean(Prefs.KEY_BOLT_ANIMATION, Prefs.DEF_BOLT_ANIMATION);
+        s.quickOnDark = bundle.getInt(Prefs.KEY_COLOR_QUICK_ON_DARK, Prefs.DEF_COLOR_QUICK_ON_DARK);
+        s.quickOnLight = bundle.getInt(Prefs.KEY_COLOR_QUICK_ON_LIGHT, Prefs.DEF_COLOR_QUICK_ON_LIGHT);
         s.fontPath = readFontPath(bundle.getString(Prefs.KEY_FONT_PATH, Prefs.DEF_FONT_PATH));
         s.dotScale = Prefs.clamp(
                 readStyledInt(bundle, Prefs.KEY_DOT_SCALE, Prefs.DEF_DOT_SCALE, s.trioStyle),
@@ -1396,6 +1430,11 @@ public final class TrioSettings {
         b.putBoolean(Prefs.KEY_CAPSULE_CENTERED, capsuleCentered);
         b.putBoolean(Prefs.KEY_TYPE_ON_SIGNAL, typeOnSignal);
         b.putBoolean(Prefs.KEY_INLINE_BOLT, inlineBolt);
+        b.putInt(Prefs.KEY_BOLT_MODE, boltMode);
+        b.putInt(Prefs.KEY_BOLT_GAP, boltGap);
+        b.putBoolean(Prefs.KEY_BOLT_ANIMATION, boltAnimation);
+        b.putInt(Prefs.KEY_COLOR_QUICK_ON_DARK, quickOnDark);
+        b.putInt(Prefs.KEY_COLOR_QUICK_ON_LIGHT, quickOnLight);
         b.putString(Prefs.KEY_FONT_PATH, fontPath);
         b.putInt(Prefs.KEY_DOT_SCALE, dotScale);
         b.putString(Prefs.KEY_OUT_ORDER, Prefs.encodeOutOrder(outOrder));
@@ -1524,6 +1563,11 @@ public final class TrioSettings {
                 && capsuleCentered == s.capsuleCentered
                 && typeOnSignal == s.typeOnSignal
                 && inlineBolt == s.inlineBolt
+                && boltMode == s.boltMode
+                && boltGap == s.boltGap
+                && boltAnimation == s.boltAnimation
+                && quickOnDark == s.quickOnDark
+                && quickOnLight == s.quickOnLight
                 // Objects.equals, not ==: the font path is the one reference-typed
                 // field here, and == would compare identities. Two snapshots built
                 // from the same stored path hold different String instances, so a

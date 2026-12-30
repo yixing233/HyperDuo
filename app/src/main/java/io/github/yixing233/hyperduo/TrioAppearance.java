@@ -241,6 +241,34 @@ public final class TrioAppearance {
     public final boolean capsuleCentered;
     public final boolean typeOnSignal;
     public final boolean inlineBolt;
+    public final int boltMode, boltGap, quickOnDark, quickOnLight;
+    public final boolean boltAnimation;
+
+    public boolean integratedBolt() {
+        return boltMode == Prefs.BOLT_CONTOUR || boltMode == Prefs.BOLT_INLINE
+                || boltMode == Prefs.BOLT_OUTSIDE;
+    }
+
+    static final float BOLT_ASPECT = .58f;
+
+    float outsideHeight() {
+        return (ring ? 58f : 34f) * boltScaleFactor();
+    }
+
+    /** Extra design width beyond the ink box, accounting for its existing stroke allowance. */
+    float outsideWidth() {
+        if (boltMode != Prefs.BOLT_OUTSIDE) return 0f;
+        float ratio = ring ? 1f : TrioGeometry.CAP_STROKE_RATIO;
+        float slack = (Prefs.MAX_RING_STROKE - ringStroke) * .5f * ratio;
+        return outsideHeight() * BOLT_ASPECT + (4f + 2f * boltGap) * ratio - slack;
+    }
+
+    int outsideHostWidth(int height, int nativeWidth) {
+        float ink = capsule ? TrioGeometry.capInkW() : TrioGeometry.INK_W;
+        float unit = height / (capsule ? TrioGeometry.CAP_INK_H : TrioGeometry.INK_H);
+        int width = (int) Math.ceil((ink + outsideWidth()) * unit);
+        return capsule ? width : Math.max(nativeWidth, width);
+    }
     /**
      * Absolute path of the user's font file, or "" for the system face.
      *
@@ -295,10 +323,13 @@ public final class TrioAppearance {
         showSim2 = c.showSim2;
         dataSimOnly = c.dataSimOnly;
         value = c.showValue;
-        // The bolt is a PLACED piece like every other, not a switch of its own: a charger
-        // must show what it is doing, and what it shows is decided by where the bolt sits in
-        // the layout. A separate row could contradict the list it was meant to describe.
-        boltWanted = true;
+        // Keep the user's priority chains intact when an independent indicator takes over.
+        boltMode = slotted ? c.boltMode : Prefs.BOLT_FOLLOW;
+        boltWanted = boltMode == Prefs.BOLT_FOLLOW;
+        boltGap = c.boltGap;
+        boltAnimation = c.boltAnimation;
+        quickOnDark = c.quickOnDark;
+        quickOnLight = c.quickOnLight;
         centreValue = c.valueCentred && ring;
         typeMode = c.mobileTypeMode;
         typeInRing = c.mobileTypeMode == Prefs.MOBILE_TYPE_IN_RING;
@@ -310,7 +341,7 @@ public final class TrioAppearance {
         shadeDetails = c.shadeDetails;
         capsuleCentered = c.capsuleCentered;
         typeOnSignal = c.typeOnSignal;
-        inlineBolt = c.inlineBolt;
+        inlineBolt = boltWanted && c.inlineBolt;
         fontPath = c.fontPath == null ? "" : c.fontPath;
         boolean custom = header && c.shadeDetails;
         readoutTop = custom ? c.shadeTop : c.perfPower ? Prefs.READING_POWER : Prefs.READING_NONE;
@@ -393,11 +424,13 @@ public final class TrioAppearance {
      * in the current charge state and would grey a row out the moment the cable came out.
      */
     public boolean hasBolt() {
+        if (!boltWanted) return integratedBolt();
         return (ring && inlineBolt) || hasRingPart(Prefs.PART_BOLT)
                 || (capsule && hasCapsulePart(Prefs.PART_BOLT));
     }
 
     public boolean drawsBolt() {
+        if (!boltWanted) return integratedBolt();
         // Placement alone, in both arrangements. The capsule used to tie the bolt to the
         // percentage switch, which was the only way to ask for "charging replaces the number";
         // now the user says it by placing the bolt, and the empty-layout fallback below still
@@ -480,7 +513,7 @@ public final class TrioAppearance {
      * exactly while this module is on <em>and</em> draws one of its own.
      */
     public boolean hidesNativeBolt() {
-        return glyph && drawsBolt();
+        return glyph && (drawsBolt() || boltMode == Prefs.BOLT_COLOR);
     }
 
     /** Whether the Wi-Fi arcs carry ink at this signal level. */
@@ -726,6 +759,7 @@ public final class TrioAppearance {
                 final Capsule frame = capsule(level, charging, wifiLevel, mobileType, sims,
                         wifiConnected);
                 parts = drawnParts(frame.parts, Prefs.ZONE_COUNT);
+                if (frame.bolt) parts |= 1 << Prefs.PART_BOLT;
                 if (frame.dots) parts |= 1 << Prefs.PART_MOBILE;
             } else if (rect) {
                 final Rect frame = rect(level, charging, wifiLevel, mobileType, sims, wifiConnected);
@@ -738,7 +772,7 @@ public final class TrioAppearance {
                 final Ring frame = ring(level, charging, wifiLevel, mobileType, sims,
                         wifiConnected);
                 parts = drawnParts(frame.parts, 3);
-                if (frame.inlineBolt) parts |= 1 << Prefs.PART_BOLT;
+                if (frame.bolt) parts |= 1 << Prefs.PART_BOLT;
                 if ((parts & ((1 << Prefs.PART_SIM_1) | (1 << Prefs.PART_SIM_2))) != 0) {
                     parts |= 1 << Prefs.PART_MOBILE;
                 }
@@ -753,6 +787,7 @@ public final class TrioAppearance {
                 || (typeOutOfRing && mobileType != null && !mobileType.isEmpty())) {
             parts |= 1 << Prefs.PART_TYPE;
         }
+        if (!island && charging && boltMode == Prefs.BOLT_COLOR) parts |= 1 << Prefs.PART_BOLT;
         if (!clockAvailable) parts &= ~(1 << Prefs.PART_CLOCK);
         return new Ownership(parts, outSignal);
     }
@@ -985,9 +1020,10 @@ public final class TrioAppearance {
             }
             final int drawn = drawnParts(parts, 3);
             wifi = drawWifi = (drawn & (1 << Prefs.PART_WIFI)) != 0;
-            inlineBolt = charging && a.inlineBolt && parts[centre] == Prefs.PART_VALUE
+            inlineBolt = charging && (a.inlineBolt || a.boltMode == Prefs.BOLT_INLINE)
+                    && parts[centre] == Prefs.PART_VALUE
                     && (drawn & (1 << Prefs.PART_BOLT)) == 0;
-            bolt = inlineBolt || (drawn & (1 << Prefs.PART_BOLT)) != 0;
+            bolt = (charging && a.integratedBolt()) || inlineBolt || (drawn & (1 << Prefs.PART_BOLT)) != 0;
             drawValue = (drawn & (1 << Prefs.PART_VALUE)) != 0;
             valueInCentre = parts[1] == Prefs.PART_VALUE;
             valueInGap = parts[0] == Prefs.PART_VALUE;
@@ -1210,7 +1246,7 @@ public final class TrioAppearance {
             if (!anyPlaced) {
                 // Nothing has ever been placed: behave exactly as before these cells existed,
                 // so an upgrading install looks unchanged. The clock is fixed either way.
-                final boolean boltWanted = charging && a.drawsBolt();
+                final boolean boltWanted = charging && a.boltWanted && a.drawsBolt();
                 final boolean wifiWanted = !boltWanted && a.wifiInk(wifiLevel);
                 final boolean valueWanted = !boltWanted && !wifiWanted
                         && a.value && level >= 0;
@@ -1249,7 +1285,7 @@ public final class TrioAppearance {
             dots = dotBands[TrioZones.Zone.TOP.ordinal()]
                     || dotBands[TrioZones.Zone.BOTTOM.ordinal()];
             dual = a.dualSimRows(false, charging, sims);
-            bolt = contains(parts, Prefs.PART_BOLT);
+            bolt = (charging && a.integratedBolt()) || contains(parts, Prefs.PART_BOLT);
             wifi = contains(parts, Prefs.PART_WIFI);
             value = contains(parts, Prefs.PART_VALUE);
             type = contains(parts, Prefs.PART_TYPE);

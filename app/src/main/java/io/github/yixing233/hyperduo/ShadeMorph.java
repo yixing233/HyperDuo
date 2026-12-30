@@ -17,6 +17,7 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PathMeasure;
@@ -124,14 +125,53 @@ final class ShadeMorph extends Drawable {
         }
     }
 
+    // A translated row clips its overlay at the translated right edge. Long
+    // capsules can extend well beyond that edge. Move only the meter's siblings
+    // and leave their layout translations (and the meter itself) intact.
+    private static final class StripMotion {
+        private final View[] children;
+        private final Matrix[] original;
+        private final Matrix transform = new Matrix();
+        private float offset;
+
+        StripMotion(ViewGroup row, View meter) {
+            children = new View[row.getChildCount()];
+            original = new Matrix[children.length];
+            for (int i = 0; i < children.length; i++) {
+                View child = row.getChildAt(i);
+                if (child == meter) continue;
+                children[i] = child;
+                Matrix matrix = child.getAnimationMatrix();
+                if (matrix != null) original[i] = new Matrix(matrix);
+            }
+        }
+
+        void move(float dx) {
+            if (dx == offset) return;
+            offset = dx;
+            for (int i = 0; i < children.length; i++) {
+                View child = children[i];
+                if (child == null) continue;
+                if (dx == 0f) {
+                    child.setAnimationMatrix(original[i]);
+                    continue;
+                }
+                if (original[i] == null) {
+                    transform.setTranslate(dx, 0f);
+                } else {
+                    transform.set(original[i]);
+                    transform.postTranslate(dx, 0f);
+                }
+                child.setAnimationMatrix(transform);
+            }
+        }
+    }
+
     private void placeRow() {
         float correction = panel != null && endRight > 0f
                 ? mix(startRight, endRight, target) - restRight - panel.getTranslationX() : 0f;
-        // Move the labels and the other icons together, then cancel that part
-        // of the movement on the meter. No measurement or child layout here.
-        shift = readoutOffset * (1f - ramp(position, .01f, .56f));
-        row.setTranslationX(rowX + correction + shift);
-        meter.setTranslationX(meterX - shift);
+        row.setTranslationX(rowX + correction);
+        if (strip != null) strip.move(readoutOffset * (1f - ShadeGeometry.outlineProgress(position)));
     }
 
     private static void step() {
@@ -192,9 +232,10 @@ final class ShadeMorph extends Drawable {
             m.row.removeCallbacks(tick);
             m.row.removeCallbacks(timeout);
             m.row.setTranslationX(m.rowX);
-            m.meter.setTranslationX(m.meterX);
+            if (m.strip != null) m.strip.move(0f);
             m.icon.setClipBounds(m.originalClip);
             m.icon.setTransitionAlpha(m.iconAlpha);
+            if (m.nativeBolt != null) m.nativeBolt.setTransitionAlpha(m.boltAlpha);
             if (!m.a.signalOutOfRing) m.signal.setTransitionAlpha(m.signalAlpha);
             m.row.getOverlay().remove(m);
             if (TrioHooks.debugLog()) TrioHooks.log(TrioHooks.LOG_INFO,
@@ -213,6 +254,7 @@ final class ShadeMorph extends Drawable {
     // The system draws its own level, tint and digits behind the advancing
     // edge. The overlay draws only the area to its right, including on reversal.
     private void revealNativeIcon(float p) {
+        if (nativeBolt != null) nativeBolt.setTransitionAlpha(boltAlpha * ramp(p, .72f, .9f));
         int width = icon.getWidth();
         cut = Math.round(width * ramp(p, .53f, .92f));
         if (cut == 0) {
@@ -233,9 +275,12 @@ final class ShadeMorph extends Drawable {
     private int cut;
     private final ViewGroup row, meter;
     private View panel;
-    private final float rowX, meterX, readoutOffset;
-    private float startRight, endRight, restRight, shift;
+    private final float rowX, readoutOffset;
+    private final StripMotion strip;
+    private float startRight, endRight, restRight;
     private final View icon;
+    private final View nativeBolt;
+    private final float boltAlpha;
     private final TrioHooks.OutSignalView signal;
     private final TrioState state;
     private final float iconAlpha, signalAlpha;
@@ -255,7 +300,6 @@ final class ShadeMorph extends Drawable {
         this.row = row;
         this.meter = meter;
         rowX = row.getTranslationX();
-        meterX = meter.getTranslationX();
         this.icon = icon;
         this.signal = signal;
         this.state = state;
@@ -269,16 +313,16 @@ final class ShadeMorph extends Drawable {
         TrioGeometry.setCapsuleLength(a.capsuleLength);
         int height = Math.round(icon.getHeight() * Math.max(1f, a.glyphFit()));
         int w = a.capsule ? TrioGeometry.capHostWidthPx(height) : Math.max(height, icon.getWidth());
+        boolean outside = state.charging && a.boltMode == Prefs.BOLT_OUTSIDE;
+        if (outside) w = a.outsideHostWidth(height, icon.getWidth());
         int h = a.capsule ? TrioGeometry.capHostHeightPx(height) : height;
-        float ink = (a.capsule ? w : height) * Math.min(1f, a.glyphFit());
-        float signalLeft = signal.getX() + signal.getPivotX() * (1f - signal.getScaleX());
-        readoutOffset = !a.signalOutOfRing && a.outOrder[0] == Prefs.OUT_SLOT_SIGNAL
-                && row.getLayoutDirection() == View.LAYOUT_DIRECTION_LTR
-                ? meter.getX() - signalLeft + icon.getWidth() - (w + ink) * .5f : 0f;
-        // Only the Wi-Fi, bolt and labels are rasterized. The moving outline,
+        // Only the fixed accessories are rasterized. The moving outline,
         // readings and dots all come from this same layout pass.
         accessories = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
         TrioRenderer.drawState(new Canvas(accessories), w, h, state, TrioConfig.get(), parts);
+        nativeBolt = parts.boltHeight > 0 || a.boltMode == Prefs.BOLT_COLOR
+                ? visibleBolt(meter) : null;
+        boltAlpha = nativeBolt == null ? 0f : nativeBolt.getTransitionAlpha();
         paint.setTypeface(TrioRenderer.typefaceFor(a.valueWeight));
         paint.setFakeBoldText(TrioRenderer.fakeBoldFor(a.valueWeight));
         paint.setTextAlign(Paint.Align.CENTER);
@@ -288,6 +332,19 @@ final class ShadeMorph extends Drawable {
         stroke = scale * a.ringStroke * (a.capsule ? TrioGeometry.CAP_STROKE_RATIO : 1f);
         sourceWidth = scale * (a.capsule ? TrioGeometry.capRight() - TrioGeometry.CAP_LEFT : 2f * TrioGeometry.B_R);
         sourceHeight = scale * (a.capsule ? TrioGeometry.CAP_BOTTOM - TrioGeometry.CAP_TOP : 2f * TrioGeometry.B_R);
+        boolean rtl = row.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        if (!rtl && !a.signalOutOfRing && a.outOrder[0] == Prefs.OUT_SLOT_SIGNAL) {
+            // The dots start inside the glyph, so readings can occupy the future signal slot.
+            float ink = (a.capsule ? w : height) * Math.min(1f, a.glyphFit());
+            if (outside && a.ring) ink = (TrioGeometry.INK_W + a.outsideWidth()) * scale;
+            float signalLeft = signal.getX() + signal.getPivotX() * (1f - signal.getScaleX());
+            readoutOffset = meter.getX() - signalLeft + icon.getWidth() - (w + ink) * .5f;
+        } else {
+            float dx = a.glyphDx * .5f * row.getResources().getDisplayMetrics().density;
+            float span = sourceWidth + stroke + (outside ? a.outsideWidth() * scale : 0f);
+            readoutOffset = ShadeGeometry.stripOffset(icon.getWidth(), w, span, dx, rtl);
+        }
+        strip = readoutOffset == 0f ? null : new StripMotion(row, meter);
     }
 
     @Override public void draw(Canvas c) {
@@ -313,9 +370,12 @@ final class ShadeMorph extends Drawable {
             float left = iconX + icon.getWidth() - accessories.getWidth() + a.glyphDx * unit;
             float top = endY - accessories.getHeight() * .5f + a.glyphDy * unit;
             float startX = left + accessories.getWidth() * .5f;
+            if (a.boltMode == Prefs.BOLT_OUTSIDE && parts.boltHeight > 0) {
+                startX -= a.outsideWidth() * scale * .5f;
+            }
             float startY = top + accessories.getHeight() * .5f;
             // Finish the outline before the native fill reaches its left edge.
-            float shape = ramp(p, .035f, .56f);
+            float shape = ShadeGeometry.outlineProgress(p);
             float x = mix(startX, endX, shape);
             float y = mix(startY, endY, shape);
             float w = mix(sourceWidth, icon.getWidth() * .75f, shape);
@@ -340,6 +400,18 @@ final class ShadeMorph extends Drawable {
                         mix(originY + parts.baseline * scale, endY + size * .36f, move), paint);
             }
             c.restoreToCount(batteryLayer);
+            if (parts.boltHeight > 0 && p < .9f) {
+                float move = ramp(p, .06f, .8f);
+                float bx = nativeBolt == null ? iconX + icon.getWidth() * .86f
+                        : meter.getX() + nativeBolt.getX() + nativeBolt.getWidth() * .5f;
+                float by = nativeBolt == null ? endY
+                        : meter.getY() + nativeBolt.getY() + nativeBolt.getHeight() * .5f;
+                int alpha = Math.round((parts.boltColor >>> 24) * (1f - ramp(p, .72f, .9f)));
+                TrioRenderer.drawChargeMark(c, mix(originX + parts.boltX * scale, bx, move),
+                        mix(originY + parts.boltY * scale, by, move),
+                        mix(parts.boltHeight * scale, icon.getHeight() * .56f, move),
+                        TrioRenderer.withAlpha(parts.boltColor, alpha));
+            }
             if (!a.signalOutOfRing) drawSignals(c, originX, originY, startX, startY, fg, p);
         } catch (Throwable error) {
             row.post(ShadeMorph::reset);
@@ -347,6 +419,18 @@ final class ShadeMorph extends Drawable {
         } finally {
             c.restoreToCount(save);
         }
+    }
+
+    private static View visibleBolt(ViewGroup meter) {
+        for (String name : new String[]{"mBatteryChargingView", "mBatteryChargingInView"}) {
+            Object object = Refl.get(Refl.field(meter.getClass(), name), meter);
+            if (object instanceof View) {
+                View v = (View) object;
+                if (v.getParent() == meter && v.getVisibility() == View.VISIBLE
+                        && v.getWidth() > 0 && v.getHeight() > 0) return v;
+            }
+        }
+        return null;
     }
 
     /** One clockwise perimeter, starting at six o'clock for both layouts. */
@@ -365,15 +449,16 @@ final class ShadeMorph extends Drawable {
         float gapScale = scale * (1f - ramp(position, .06f, .55f));
         float bottomGap = parts.bottomGap * gapScale;
         float topGap = parts.topGap * gapScale;
+        float sideGap = parts.boltGap * gapScale;
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(mix(stroke, 1.4f, t));
         if (level < 1) {
             ink(TrioRenderer.withAlpha(fg, a.trackAlpha), alpha);
-            trace(c, topGap, bottomGap, 1f);
+            trace(c, topGap, bottomGap, sideGap, 1f);
         }
         if (level > 0) {
-            ink(TrioRenderer.roleColor(a, state.level, state.charging, state.powerSave, state.low, fg), alpha);
-            trace(c, topGap, bottomGap, level);
+            ink(parts.outlineColor, alpha);
+            trace(c, topGap, bottomGap, sideGap, level);
         }
     }
 
@@ -382,14 +467,19 @@ final class ShadeMorph extends Drawable {
         outline.arcTo(corner, start, 90f, false);
     }
 
-    private void trace(Canvas c, float topGap, float bottomGap, float fraction) {
+    private void trace(Canvas c, float topGap, float bottomGap, float sideGap, float fraction) {
         float half = measure.getLength() * .5f;
         float side = half - topGap - bottomGap;
         float distance = 2f * side * fraction;
         segment.rewind();
         measure.getSegment(bottomGap, bottomGap + Math.min(side, distance), segment, true);
         if (distance > side) {
-            measure.getSegment(half + topGap, half + topGap + distance - side, segment, topGap > 0f);
+            float start = half + topGap, end = start + distance - side, right = 1.5f * half;
+            if (sideGap <= 0f) measure.getSegment(start, end, segment, topGap > 0f);
+            else {
+                measure.getSegment(start, Math.min(end, right - sideGap), segment, topGap > 0f);
+                if (end > right + sideGap) measure.getSegment(right + sideGap, end, segment, true);
+            }
         }
         c.drawPath(segment, paint);
     }
@@ -401,7 +491,7 @@ final class ShadeMorph extends Drawable {
         float rise = ramp(p, .30f, SIGNAL_END);
         boolean dual = signal.dots >= 0;
         float zoom = signal.getScaleX();
-        float left = signal.getX() + signal.getPivotX() * (1f - zoom) - shift;
+        float left = signal.getX() + signal.getPivotX() * (1f - zoom);
         float top = signal.getY() + signal.getPivotY() * (1f - zoom);
         top += labelInset * zoom;
         boolean parallel = dual && TrioConfig.appearance(true).parallelSignal;

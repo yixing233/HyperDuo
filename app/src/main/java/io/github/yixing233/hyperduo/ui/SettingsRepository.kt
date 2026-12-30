@@ -309,6 +309,11 @@ class SettingsRepository(context: Context) {
         writeBoolean(Prefs.KEY_TYPE_ON_SIGNAL, value)
     fun setInlineBolt(value: Boolean) =
         writeBoolean(Prefs.KEY_INLINE_BOLT, value)
+    fun setBoltMode(value: Int) = writeInt(Prefs.KEY_BOLT_MODE, value)
+    fun setBoltGap(value: Int) = writeInt(Prefs.KEY_BOLT_GAP, value)
+    fun setBoltAnimation(value: Boolean) = writeBoolean(Prefs.KEY_BOLT_ANIMATION, value)
+    fun setQuickOnDark(value: Int) = writeInt(Prefs.KEY_COLOR_QUICK_ON_DARK, value)
+    fun setQuickOnLight(value: Int) = writeInt(Prefs.KEY_COLOR_QUICK_ON_LIGHT, value)
 
     /**
      * Size of the ring's level-dot rows, in percent - see [Prefs.KEY_DOT_SCALE].
@@ -348,12 +353,14 @@ class SettingsRepository(context: Context) {
     fun setColorLowOnDark(value: Int) = writeInt(Prefs.KEY_COLOR_LOW_ON_DARK, value)
     fun setColorLowOnLight(value: Int) = writeInt(Prefs.KEY_COLOR_LOW_ON_LIGHT, value)
 
-    /** Restores all six role colours to their defaults in one write. */
+    /** Restores all role colours in one write. */
     fun resetRoleColors() {
         preferences().edit(commit = true) {
             putInt(Prefs.KEY_COLOR_CRITICAL_ON_DARK, Prefs.DEF_COLOR_CRITICAL_ON_DARK)
             putInt(Prefs.KEY_COLOR_CRITICAL_ON_LIGHT, Prefs.DEF_COLOR_CRITICAL_ON_LIGHT)
             putInt(Prefs.KEY_COLOR_CHARGING_ON_DARK, Prefs.DEF_COLOR_CHARGING_ON_DARK)
+            putInt(Prefs.KEY_COLOR_QUICK_ON_DARK, Prefs.DEF_COLOR_QUICK_ON_DARK)
+            putInt(Prefs.KEY_COLOR_QUICK_ON_LIGHT, Prefs.DEF_COLOR_QUICK_ON_LIGHT)
             putInt(Prefs.KEY_COLOR_CHARGING_ON_LIGHT, Prefs.DEF_COLOR_CHARGING_ON_LIGHT)
             putInt(Prefs.KEY_COLOR_LOW_ON_DARK, Prefs.DEF_COLOR_LOW_ON_DARK)
             putInt(Prefs.KEY_COLOR_LOW_ON_LIGHT, Prefs.DEF_COLOR_LOW_ON_LIGHT)
@@ -362,6 +369,8 @@ class SettingsRepository(context: Context) {
             prefs.putInt(Prefs.KEY_COLOR_CRITICAL_ON_DARK, Prefs.DEF_COLOR_CRITICAL_ON_DARK)
             prefs.putInt(Prefs.KEY_COLOR_CRITICAL_ON_LIGHT, Prefs.DEF_COLOR_CRITICAL_ON_LIGHT)
             prefs.putInt(Prefs.KEY_COLOR_CHARGING_ON_DARK, Prefs.DEF_COLOR_CHARGING_ON_DARK)
+            prefs.putInt(Prefs.KEY_COLOR_QUICK_ON_DARK, Prefs.DEF_COLOR_QUICK_ON_DARK)
+            prefs.putInt(Prefs.KEY_COLOR_QUICK_ON_LIGHT, Prefs.DEF_COLOR_QUICK_ON_LIGHT)
             prefs.putInt(Prefs.KEY_COLOR_CHARGING_ON_LIGHT, Prefs.DEF_COLOR_CHARGING_ON_LIGHT)
             prefs.putInt(Prefs.KEY_COLOR_LOW_ON_DARK, Prefs.DEF_COLOR_LOW_ON_DARK)
             prefs.putInt(Prefs.KEY_COLOR_LOW_ON_LIGHT, Prefs.DEF_COLOR_LOW_ON_LIGHT)
@@ -529,6 +538,11 @@ class SettingsRepository(context: Context) {
             prefs.putBoolean(Prefs.KEY_CAPSULE_CENTERED, snapshot.capsuleCentered)
             prefs.putBoolean(Prefs.KEY_TYPE_ON_SIGNAL, snapshot.typeOnSignal)
             prefs.putBoolean(Prefs.KEY_INLINE_BOLT, snapshot.inlineBolt)
+            prefs.putInt(Prefs.KEY_BOLT_MODE, snapshot.boltMode)
+            prefs.putInt(Prefs.KEY_BOLT_GAP, snapshot.boltGap)
+            prefs.putBoolean(Prefs.KEY_BOLT_ANIMATION, snapshot.boltAnimation)
+            prefs.putInt(Prefs.KEY_COLOR_QUICK_ON_DARK, snapshot.quickOnDark)
+            prefs.putInt(Prefs.KEY_COLOR_QUICK_ON_LIGHT, snapshot.quickOnLight)
             prefs.putInt(Prefs.KEY_DOT_SCALE, snapshot.dotScale)
             prefs.putString(Prefs.KEY_OUT_ORDER, Prefs.encodeOutOrder(snapshot.outOrder))
 

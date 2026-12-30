@@ -171,8 +171,23 @@
     <string name="color_on_light">浅色背景</string>
     <string name="color_dialog_summary">分别设置状态栏为深色与浅色背景时使用的颜色。</string>
     <string name="color_reset">恢复默认</string>
-    <string name="color_reset_summary">把三种状态颜色恢复为出厂预设。</string>
-    <string name="color_reset_dialog_summary">三种状态颜色都会回到出厂预设，当前的自定义颜色会被覆盖。</string>
+    <string name="color_reset_summary">恢复所有状态的默认颜色。</string>
+    <string name="color_reset_dialog_summary">所有自定义状态颜色都会被默认颜色覆盖。</string>
+    <string name="bolt_style">充电指示样式</string>
+    <string name="bolt_follow">跟随组件排序</string>
+    <string name="bolt_contour">轮廓闪电</string>
+    <string name="bolt_inline">内嵌闪电</string>
+    <string name="bolt_native">原生闪电</string>
+    <string name="bolt_outside">环外闪电</string>
+    <string name="bolt_outside_hint">在轮廓右侧显示自绘闪电，保留完整的电量数字和进度。</string>
+    <string name="bolt_color">仅颜色指示</string>
+    <string name="bolt_contour_hint">充电时在右侧轮廓留出缺口，拔电后恢复。</string>
+    <string name="bolt_inline_hint">闪电紧贴电量数字右侧。内部没有电量数字时，显示在右侧轮廓上。</string>
+    <string name="bolt_color_hint">只用轮廓颜色区分普通充电和快充。</string>
+    <string name="bolt_gap">闪电间距</string>
+    <string name="bolt_gap_summary">调整闪电与轮廓或电量数字之间的留白。</string>
+    <string name="bolt_animation">充电状态切换动画</string>
+    <string name="color_quick_title">快充颜色</string>
     <string name="color_reset_confirm">恢复</string>
 
     <string name="low_threshold_title">低电量阈值</string>

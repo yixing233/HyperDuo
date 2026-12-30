@@ -57,7 +57,8 @@ if (![regex]::IsMatch($hooks, 'TrioGeometry\.capHostWidthPx\(height\)')) {
 }
 # The capsule always needs its aspect ratio. A stock ring only needs extra
 # room above 100%, otherwise it must pass through untouched.
-if (!$hooks.Contains('(!a.capsule && growth == 1f)') -or
+if (!$hooks.Contains('(!outside && !a.capsule && growth == 1f)') -or
+    !$hooks.Contains('outside ? a.outsideHostWidth(height, view.getMeasuredWidth())') -or
     !$hooks.Contains('Math.round(view.getMeasuredHeight() * growth)')) {
     throw 'host growth must be applied exactly once above 100%'
 }

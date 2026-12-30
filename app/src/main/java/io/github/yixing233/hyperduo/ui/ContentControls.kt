@@ -105,7 +105,7 @@ internal fun ContentControlRow(
         ContentControl.Value -> TrioZones.Part.VALUE
         // Not a position row: it is a lens over the centre, not a place for the number.
         ContentControl.ChargingShowsValue, ContentControl.LowShowsValue -> null
-        ContentControl.Bolt -> TrioZones.Part.BOLT
+        ContentControl.Bolt -> null
         ContentControl.Type -> TrioZones.Part.TYPE
         ContentControl.Clock -> TrioZones.Part.CLOCK
         else -> null
@@ -207,9 +207,24 @@ internal fun ContentControlRow(
             ContentToggle(a.dataSimOnly, R.string.data_sim_only_title,
                 null, master) { value -> update { it.setDataSimOnly(value) } }
         }
-        ContentControl.Bolt -> if (a.ring) {
-            ContentToggle(a.inlineBolt, R.string.inline_bolt_title, R.string.inline_bolt_summary,
-                master) { value -> update { it.setInlineBolt(value) } }
+        ContentControl.Bolt -> if (a.slotted) {
+            ContentChoice(a.boltMode, R.string.bolt_style,
+                when (a.boltMode) {
+                    Prefs.BOLT_CONTOUR -> R.string.bolt_contour_hint
+                    Prefs.BOLT_INLINE -> R.string.bolt_inline_hint
+                    Prefs.BOLT_COLOR -> R.string.bolt_color_hint
+                    Prefs.BOLT_OUTSIDE -> R.string.bolt_outside_hint
+                    else -> null
+                }, boltStyles, master) { value -> update { it.setBoltMode(value) } }
+            if (a.boltMode == Prefs.BOLT_FOLLOW) {
+                RingPositionControl(TrioZones.Part.BOLT, ringSettings, update)
+                if (a.ring) ContentToggle(a.inlineBolt, R.string.inline_bolt_title,
+                    R.string.inline_bolt_summary, master) { value -> update { it.setInlineBolt(value) } }
+            } else if (a.boltMode != Prefs.BOLT_NATIVE) {
+                ContentToggle(a.boltAnimation, R.string.bolt_animation, null, master) { value ->
+                    update { it.setBoltAnimation(value) }
+                }
+            }
         }
         ContentControl.TypeOnSignal -> ContentToggle(a.typeOnSignal, R.string.type_on_signal_title,
             R.string.type_on_signal_summary, master) { value -> update { it.setTypeOnSignal(value) } }
@@ -473,6 +488,9 @@ private fun ContentToggle(
  * @param enabled a gate independent of [dependencies]: the row can be live while depending
  *   on nothing, which is what the per-card rows need when the signal is outside the ring.
  */
+internal val boltStyles = listOf(R.string.bolt_follow, R.string.bolt_contour,
+    R.string.bolt_inline, R.string.bolt_color, R.string.bolt_native, R.string.bolt_outside)
+
 @Composable
 private fun ContentChoice(
     selected: Int,

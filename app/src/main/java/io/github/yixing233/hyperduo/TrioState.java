@@ -235,6 +235,41 @@ final class TrioState {
     private static boolean fieldsReady;
 
     final View host;
+    private final TrioRenderer.ChargeMotion chargeMotion = new TrioRenderer.ChargeMotion();
+    boolean outsideSpace;
+
+    // Measure may precede the first draw. Keep the existing space until the unplug fade ends.
+    boolean measureOutside() {
+        ensureFields(host.getClass());
+        outsideSpace = Refl.getBool(fCharging, host, charging) || chargeMotion.amount > 0f;
+        return outsideSpace;
+    }
+
+    private void syncOutside(TrioSettings cfg, boolean needed) {
+        if (cfg.boltMode == Prefs.BOLT_OUTSIDE && cfg.trioStyle != Prefs.STYLE_RECT
+                && needed != outsideSpace) {
+            outsideSpace = needed;
+            host.post(host::requestLayout);
+        }
+    }
+
+    TrioRenderer.ChargeMotion chargeFrame(TrioSettings cfg) {
+        if (!TrioRenderer.ChargeMotion.enabled(cfg)) {
+            chargeMotion.reset();
+            syncOutside(cfg, charging);
+            return null;
+        }
+        if (chargeMotion.update(charging, quickCharging, android.os.SystemClock.uptimeMillis())) {
+            if (android.animation.ValueAnimator.areAnimatorsEnabled()) host.postInvalidateOnAnimation();
+            else {
+                chargeMotion.reset();
+                syncOutside(cfg, charging);
+                return null;
+            }
+        }
+        syncOutside(cfg, charging || chargeMotion.amount > 0f);
+        return chargeMotion;
+    }
 
     // Battery state of this host.
     int level = -1;

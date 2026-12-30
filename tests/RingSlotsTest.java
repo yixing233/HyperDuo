@@ -52,6 +52,7 @@ public final class RingSlotsTest {
         if (args.length == 0 || !"--logic-only".equals(args[0])) {
             pixels();
             inlineCharge();
+            chargingStyles();
             signalColumn();
             parallelSignal();
             valueSizes();
@@ -472,18 +473,19 @@ public final class RingSlotsTest {
             // Render the same battery underneath the original, unmodified frame.
             Method battery = TrioRenderer.class.getDeclaredMethod("drawBattery", Canvas.class,
                     int.class, int.class, int.class, TrioAppearance.class,
-                    float.class, float.class, float.class, float.class);
+                    float.class, float.class, float.class, float.class, float.class);
             battery.setAccessible(true);
             battery.invoke(null, c, level, 0xffff0000, 0xffffffff, TrioAppearance.of(s),
-                    r.gapStart(), r.gapEnd(), r.sweep(), r.arcStart());
+                    r.gapStart(), r.gapEnd(), r.sweep(), r.arcStart(), 0f);
             g.dispose(); return image;
         }
         Method draw = TrioRenderer.class.getDeclaredMethod("drawFreeRing", Canvas.class, int.class,
                 boolean.class, int.class, int.class, int[].class, String.class, int.class,
-                int.class, TrioAppearance.class, TrioAppearance.Ring.class, TrioRenderer.MorphParts.class);
+                int.class, TrioAppearance.class, TrioAppearance.Ring.class, TrioRenderer.MorphParts.class,
+                float.class, int.class);
         draw.setAccessible(true);
         draw.invoke(null, c, level, false, 3, 4, new int[] {2, 4}, "5GA", 0xffff0000,
-                0xffffffff, TrioAppearance.of(s), r, null);
+                0xffffffff, TrioAppearance.of(s), r, null, r.bolt ? 1f : 0f, 0xffff0000);
         g.dispose(); return image;
     }
 
@@ -686,6 +688,91 @@ public final class RingSlotsTest {
         ok(explicit.bolt && !explicit.inlineBolt, "explicit lightning wins without duplication");
     }
 
+    static void chargingStyles() {
+        TrioRenderer.ChargeMotion motion = new TrioRenderer.ChargeMotion();
+        ok(!motion.update(false, false, 0), "first frame at rest");
+        ok(motion.update(true, false, 10) && motion.update(true, false, 110)
+                && motion.amount == .5f, "plug opens the outline once");
+        ok(motion.update(false, false, 120) && motion.amount == .5f
+                && !motion.update(false, false, 270) && motion.amount == 0, "reverse and settle");
+        motion.reset();
+        ok(!motion.update(true, false, 300) && motion.amount == 1, "attached while already charging");
+        motion.update(true, true, 310);
+        ok(motion.update(true, true, 410) && motion.quick == .5f && motion.amount == 1,
+                "fast charge changes tint without replaying plug");
+        ok(!motion.update(true, true, 510) && motion.quick == 1, "no idle redraws");
+
+        for (int style : new int[]{Prefs.STYLE_RING, Prefs.STYLE_CAPSULE}) {
+            TrioSettings s = base();
+            s.trioStyle = style;
+            s.ringZones = Prefs.decodeLayout("7|4,3|8|6");
+            s.showSim1 = s.showSim2 = s.roleColors = true;
+            s.boltMode = Prefs.BOLT_CONTOUR;
+            s.boltAnimation = false;
+            s.boltGap = 6;
+            s.quickOnDark = 0xff3366aa;
+            s.quickOnLight = 0xffcc1199;
+            TrioSettings roundTrip = TrioSettings.fromBundle(s.toBundle());
+            ok(roundTrip.boltMode == s.boltMode && roundTrip.boltGap == 6
+                    && !roundTrip.boltAnimation && roundTrip.quickOnDark == s.quickOnDark
+                    && roundTrip.quickOnLight == s.quickOnLight && s.equals(s.copy()), "settings round trip");
+            for (int mode = 0; mode <= Prefs.BOLT_OUTSIDE; mode++) {
+                s.boltMode = mode;
+                ok(owned(s, true, -1).bolt == (mode != Prefs.BOLT_NATIVE), "native bolt ownership " + mode);
+                ok(owned(s, true, -1).value == (mode != Prefs.BOLT_FOLLOW), "priority fallback " + mode);
+                ok(!owned(s, false, -1).bolt, "unplug releases bolt " + mode);
+            }
+            s.valueWeight = 900;
+            s.valueSize = Prefs.MAX_RING_VALUE_SIZE;
+            s.capsuleLength = Prefs.MIN_CAPSULE_LENGTH;
+            for (int mode : new int[]{Prefs.BOLT_CONTOUR, Prefs.BOLT_INLINE, Prefs.BOLT_COLOR, Prefs.BOLT_OUTSIDE}) {
+                s.boltMode = mode;
+                for (int level : new int[]{9, 79, 100}) for (int scale : new int[]{60, 100, 160}) {
+                    s.boltScale = scale;
+                    s.capsuleCentered = scale != 100;
+                    TrioState state = new TrioState();
+                    state.charging = state.quickCharging = true;
+                    state.level = level;
+                    state.wifiPresent = false;
+                    TrioRenderer.MorphParts parts = new TrioRenderer.MorphParts();
+                    BufferedImage im = new BufferedImage(480, 240, BufferedImage.TYPE_INT_ARGB);
+                    Graphics2D g = im.createGraphics();
+                    Canvas c = new Canvas(g);
+                    TrioRenderer.drawState(c, 480, 240, state, s, parts);
+                    ok(parts.size > 0 && (parts.boltGap > 0) == (mode == Prefs.BOLT_CONTOUR),
+                            "capture digit and side gap");
+                    if (mode == Prefs.BOLT_COLOR) {
+                        ok(parts.boltHeight == 0 && parts.outlineColor == s.quickOnLight, "color only");
+                    } else {
+                        ok(parts.boltHeight > 0 && parts.boltColor == s.quickOnLight
+                                && parts.boltX > parts.valueX, "one moving bolt to the right");
+                        TrioRenderer.drawState(c, 480, 240, state, s);
+                        int x = Math.round(parts.transform[1] + parts.boltX * parts.transform[0]);
+                        int y = Math.round(parts.transform[2] + parts.boltY * parts.transform[0]);
+                        ok(im.getRGB(x, y) == s.quickOnLight, "bolt center painted " + style + "/" + mode);
+                        int right = Math.round(x + parts.boltHeight * parts.transform[0] * .29f);
+                        ok(right <= im.getWidth(), "bolt stays in host");
+                        if (mode == Prefs.BOLT_OUTSIDE) {
+                            TrioAppearance a = TrioAppearance.of(s);
+                            float edge = a.capsule ? TrioGeometry.capRight() + .5f * a.ringStroke * TrioGeometry.CAP_STROKE_RATIO
+                                    : TrioGeometry.B_CX + TrioGeometry.B_R + .5f * a.ringStroke;
+                            ok(parts.boltX - parts.boltHeight * .29f > edge, "external bolt clears outline");
+                            int hostW = a.outsideHostWidth(54, 84), hostH = a.capsule ? TrioGeometry.capHostHeightPx(54) : 54;
+                            float[] t = new float[3];
+                            TrioRenderer.designTransform(hostW, hostH, a, t, true, true);
+                            ok(t[1] + (parts.boltX + parts.boltHeight * .29f) * t[0] <= hostW + .01f,
+                                    "outside bolt fits measured height and width");
+                        }
+                    }
+                    g.dispose();
+                }
+            }
+            s.boltMode = Prefs.BOLT_INLINE;
+            s.ringZones = Prefs.decodeLayout("7|4,1|8|6");
+            ok(owned(s, true, 3).wifi && owned(s, true, 3).bolt, "no digits keeps Wi-Fi and outline bolt");
+        }
+    }
+
     /** Height of the actual percentage, with the identical battery subtracted. */
     static int valueHeight(int z, int level, int middle, int ends, int stroke) throws Exception {
         return valueHeight(z, level, middle, ends, stroke, Prefs.DEF_VALUE_WEIGHT);
@@ -811,7 +898,8 @@ public final class RingSlotsTest {
     static void assertCapsuleGap(TrioSettings s, String leftLabel, String frame) throws Exception {
         Method draw = TrioRenderer.class.getDeclaredMethod("drawCapsuleLayout", Canvas.class,
                 int.class, boolean.class, boolean.class, int.class, int.class, String.class,
-                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class, TrioRenderer.MorphParts.class);
+                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class,
+                TrioRenderer.MorphParts.class, float.class, int.class);
         draw.setAccessible(true);
         BufferedImage image = new BufferedImage(900, 340, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
@@ -824,7 +912,7 @@ public final class RingSlotsTest {
         canvas.scale(4, 4);
         canvas.translate(10, 10);
         draw.invoke(null, canvas, 100, false, false, -1, 4, "5GA", new int[]{4,4},
-                2, 0xff00ff00, 0xff00ff00, TrioAppearance.of(s), false, null);
+                2, 0xff00ff00, 0xff00ff00, TrioAppearance.of(s), false, null, 0f, 0);
         g.dispose();
         int end = -1, start = image.getWidth();
         for (int y = 0; y < image.getHeight(); y++) for (int x = 0; x < image.getWidth(); x++) {
@@ -840,7 +928,8 @@ public final class RingSlotsTest {
     static void capsuleOutline() throws Exception {
         Method draw = TrioRenderer.class.getDeclaredMethod("drawCapsuleLayout", Canvas.class,
                 int.class, boolean.class, boolean.class, int.class, int.class, String.class,
-                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class, TrioRenderer.MorphParts.class);
+                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class,
+                TrioRenderer.MorphParts.class, float.class, int.class);
         draw.setAccessible(true);
         TrioSettings s = base();
         s.trioStyle = Prefs.STYLE_CAPSULE;
@@ -863,7 +952,7 @@ public final class RingSlotsTest {
                             c.scale(4f, 4f);
                             c.translate(10, 10);
                             draw.invoke(null, c, level, false, false, -1, 4, "5G",
-                                    new int[]{4,4}, 2, 0x80ff0000, 0xff0000ff, TrioAppearance.of(s), false, null);
+                                    new int[]{4,4}, 2, 0x80ff0000, 0xff0000ff, TrioAppearance.of(s), false, null, 0f, 0);
                             g.dispose();
                             if (level == 0) empty = image;
                             // The blue text and dots never contribute red. A double stroke
