@@ -300,7 +300,7 @@
     <string name="capsule_container_title">胶囊结构</string>
     <string name="capsule_container_summary">调整长度、对齐和偏移。可在组件排序中添加中部组件。</string>
     <string name="shade_native_title">控制中心使用原生电池</string>
-    <string name="shade_native_summary">下拉控制中心时，显示系统电池图标和双排信号。</string>
+    <string name="shade_native_summary">下拉时，图标随手势逐渐变为系统电池和双排信号。收起时恢复原样。</string>
     <string name="shade_details_title">单独设置控制中心读数</string>
     <string name="shade_details_summary">分别选择下拉时显示的功率和温度，不影响状态栏。</string>
     <string name="shade_power_title">控制中心显示充电功率</string>

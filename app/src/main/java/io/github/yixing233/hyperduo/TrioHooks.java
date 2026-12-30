@@ -543,6 +543,7 @@ final class TrioHooks {
         hooked += group(module, cl, 12);
         hooked += group(module, cl, 13);
         hooked += group(module, cl, 14);
+        hooked += group(module, cl, 15);
         log(module, "HyperDuo installed, hooks=" + hooked
                 + " enabled=" + TrioConfig.get().enabled);
     }
@@ -590,6 +591,7 @@ final class TrioHooks {
             });
             return;
         }
+        ShadeMorph.reset();
         final TrioAppearance a = TrioAppearance.of(TrioConfig.get());
         final boolean enabled = a.glyph;
         final List<TrioState> hosts;
@@ -922,11 +924,72 @@ final class TrioHooks {
                 case 12: return hookKeyguardBar(module, cl);
                 case 13: return hookIconAdded(module, cl);
                 case 14: return hookStatusClock(module, cl);
+                case 15: return hookControlCenterExpansion(module, cl);
                 default: return 0;
             }
         } catch (Throwable t) {
             log(module, "hook group " + which + " failed: " + t);
             return 0;
+        }
+    }
+
+    private static int hookControlCenterExpansion(XposedModule module, ClassLoader cl) {
+        Class<?> header = Refl.cls(
+                "com.android.systemui.controlcenter.shade.ControlCenterHeaderExpandController$controlCenterCallback$1", cl);
+        int count = installExpansionCallback(module, header);
+        if (count > 0) return count;
+        return installExpansionCallback(module, Refl.cls(
+                "com.miui.systemui.controlcenter.container.ControlCenterExpandControllerDelegate", cl));
+    }
+
+    private static int installExpansionCallback(XposedModule module, Class<?> owner) {
+        if (owner == null) return 0;
+        int installed = hook(module, Refl.method(owner, "onExpansionChanged", float.class),
+                "hyperduo-cc-expansion", new XposedInterface.Hooker() {
+            @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                float fraction = (float) chain.getArg(0);
+                Object result = chain.proceed();
+                if (Looper.myLooper() == Looper.getMainLooper()) ShadeMorph.expand(fraction);
+                return result;
+            }
+        });
+        if (installed == 0) return 0;
+        return installed + hook(module, Refl.method(owner, "onVisibleChanged", boolean.class),
+                "hyperduo-cc-visible", new XposedInterface.Hooker() {
+            @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
+                boolean visible = (boolean) chain.getArg(0);
+                Object result = chain.proceed();
+                if (Looper.myLooper() == Looper.getMainLooper()) ShadeMorph.visible(visible);
+                return result;
+            }
+        });
+    }
+
+    // HyperOS moves two independent rows (the status-bar replica and the header).
+    // Their layout, tint and vertical motion remain under SystemUI control.
+    static void bindShadeRows() {
+        synchronized (HOSTS) {
+            View source = null;
+            for (int i = 0; i < HOSTS.size(); i++) {
+                TrioState state = HOSTS.get(i);
+                View host = state.host;
+                if (host.getWidth() > 0 && host.isAttachedToWindow() && isStatusBarContainer(host)) {
+                    source = host;
+                    continue;
+                }
+                if (!inControlCenter(host)) continue;
+                View row = batteryContainerOf(host);
+                if (!(row instanceof ViewGroup)) continue;
+                View meter = meterIn(host, row);
+                OutSignalView signal = findOutSignal((ViewGroup) row);
+                if (debugLog()) log(LOG_INFO, "morph row=" + row.getWidth()
+                        + " signal=" + (signal == null ? -1 : signal.getWidth())
+                        + " attached=" + row.isAttachedToWindow());
+                if (meter instanceof ViewGroup && signal != null) {
+                    ShadeMorph.bind((ViewGroup) row, (ViewGroup) meter, state, signal);
+                }
+            }
+            ShadeMorph.align(source);
         }
     }
 
@@ -1325,8 +1388,7 @@ final class TrioHooks {
      * touched, and only while the module is on.
      */
     private static void keepHostFrame(Object meter) {
-        if (!(meter instanceof View) || nativeHeader(meter) || !TrioConfig.get().enabled
-                || !TrioConfig.appearance().glyph) {
+        if (!(meter instanceof View) || !TrioConfig.get().enabled || !TrioConfig.appearance().glyph) {
             return;
         }
         try {
@@ -1335,6 +1397,12 @@ final class TrioHooks {
                 return;
             }
             final View icon = (View) iconV;
+            if (nativeHeader(meter)) {
+                // Style 1 never draws the primary icon on cold start. Register
+                // its state without changing which image the system shows.
+                if (stateFor(icon) == null) registerHost(icon);
+                return;
+            }
             if (icon.getVisibility() != View.VISIBLE) {
                 icon.setVisibility(View.VISIBLE);
             }
@@ -3196,6 +3264,26 @@ final class TrioHooks {
         }
     }
 
+    // The primary icon owns the battery state. Its hollow sibling can be
+    // the only measured image in the native Control Center row.
+    static View readingFrame(View host) {
+        if (host.getVisibility() == View.VISIBLE && host.getWidth() > 0 && host.getHeight() > 0) return host;
+        if (host.getParent() instanceof ViewGroup && nativeHeader(host)) {
+            ViewGroup images = (ViewGroup) host.getParent();
+            for (int i = 0; i < images.getChildCount(); i++) {
+                View image = images.getChildAt(i);
+                if (image.getVisibility() == View.VISIBLE && image.getWidth() > 0 && image.getHeight() > 0
+                        && image.getClass().getName().endsWith("BatteryMeterIconView")) return image;
+            }
+        }
+        return host;
+    }
+
+    private static boolean hasReadingFrame(View host) {
+        View frame = readingFrame(host);
+        return frame.getWidth() > 0 && frame.getHeight() > 0;
+    }
+
     private static TrioState stateFor(View host) {
         synchronized (HOSTS) {
             for (int i = 0; i < HOSTS.size(); i++) {
@@ -3315,6 +3403,7 @@ final class TrioHooks {
     }
 
     private static void unregisterHost(View host) {
+        ShadeMorph.detached(host);
         resetGlyphPlacement(host);
         synchronized (HOSTS) {
             for (int i = HOSTS.size() - 1; i >= 0; i--) {
@@ -3556,7 +3645,7 @@ final class TrioHooks {
         // Only a guard: inkScale() is 0 exactly when the host has not been
         // measured yet, and an unmeasured meter has no frame to place against.
         // The next posted sync mounts the label.
-        if (TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+        if (!hasReadingFrame(host)) {
             removeOutTypeLabel(container);
             return;
         }
@@ -3604,7 +3693,7 @@ final class TrioHooks {
         // size, and the label cannot be positioned against an unmeasured meter.
         // The text size no longer comes from the ink scale at all - it is the
         // user's own Out-of-ring size, already in screen pixels.
-        if (TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+        if (!hasReadingFrame(host)) {
             return;
         }
         // Text and size both re-measure the view, and a re-measure schedules a
@@ -3728,7 +3817,7 @@ final class TrioHooks {
         }
         final View host = hostIn(container);
         if (host == null
-                || TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+                || !hasReadingFrame(host)) {
             return;
         }
         final View target = host;
@@ -4035,7 +4124,7 @@ final class TrioHooks {
         // Only a guard: inkScale() is 0 exactly when the host has not been
         // measured yet, and an unmeasured meter has no frame to place against.
         // The next posted sync mounts the readout.
-        if (TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+        if (!hasReadingFrame(host)) {
             removePerfLabel(container);
             return;
         }
@@ -4076,7 +4165,7 @@ final class TrioHooks {
         if (anchor == null) {
             return;
         }
-        if (TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+        if (!hasReadingFrame(host)) {
             return;
         }
         final String text = perfText(rowAppearance(host));
@@ -4113,7 +4202,7 @@ final class TrioHooks {
         final int weight = TrioConfig.appearance().perfTypeWeight();
         if (perf.getVisibility() != View.VISIBLE
                 || !text.contentEquals(perf.getText())
-                || perf.getTextSize() != perfTextSize(text, container, host)
+                || perf.getTextSize() != perfTextSize(text, container, readingFrame(host))
                 || perf.getLineSpacingMultiplier()
                         != perfLineSpacing(perf, text, container)
                 || perf.weight != weight
@@ -4155,7 +4244,7 @@ final class TrioHooks {
         }
         final View host = hostIn(container);
         if (host == null
-                || TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+                || !hasReadingFrame(host)) {
             return;
         }
         final View target = host;
@@ -4535,7 +4624,7 @@ final class TrioHooks {
         // icon; see perfTextSize. The one thing layered on top is the user's
         // overall-size multiplier, which scales whatever the base and the fit
         // settle on and so cannot break the match either.
-        final float size = perfTextSize(text, container, host);
+        final float size = perfTextSize(text, container, readingFrame(host));
         if (perf.getTextSize() != size) {
             // PX, not the SP that the one-argument overload would use: the
             // status bar lays out in raw pixels.
@@ -5018,7 +5107,7 @@ final class TrioHooks {
      * {@code MiuiStatusIconContainer.onLayout} casts each of its children to
      * {@code StatusIconDisplayable}, and a foreign child would crash the pass.
      */
-    private static final class OutSignalView extends View {
+    static final class OutSignalView extends View {
         /** The glyph host the reading and the icon colour come from. */
         View host;
         /** Bars to light, {@code 0..}{@link TrioGeometry#STACK_COLUMNS}. */
@@ -5028,6 +5117,11 @@ final class TrioHooks {
 
         OutSignalView(Context context) {
             super(context);
+        }
+
+        int labelHeight() {
+            return host != null && rowAppearance(host).combinedSignal() && !typeText().isEmpty()
+                    ? Math.round(getHeight() / 3f) : 0;
         }
 
         @Override
@@ -5078,7 +5172,7 @@ final class TrioHooks {
         }
         // Only a guard: inkScale() is 0 exactly when the host has not been
         // measured yet, and an unmeasured meter has no frame to place against.
-        if (TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+        if (!hasReadingFrame(host)) {
             removeOutSignal(container);
             return;
         }
@@ -5112,7 +5206,7 @@ final class TrioHooks {
         if (anchor == null) {
             return;
         }
-        if (TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+        if (!hasReadingFrame(host)) {
             return;
         }
         if (anchor.getHeight() <= 0) {
@@ -5154,7 +5248,7 @@ final class TrioHooks {
         }
         final View host = hostIn(container);
         if (host == null
-                || TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
+                || !hasReadingFrame(host)) {
             return;
         }
         final View target = host;

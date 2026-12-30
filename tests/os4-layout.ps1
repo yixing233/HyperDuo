@@ -16,6 +16,8 @@ function Write-Source($name,$body){
 New-Item -ItemType Directory -Force $out | Out-Null
 $hooks=[IO.File]::ReadAllText((Join-Path $trio 'TrioHooks.java'))
 $methods=@(
+    'static View readingFrame(View host)',
+    'private static boolean hasReadingFrame(View host)',
     'private static void layoutOutRingStrip(ViewGroup container, View anchor)',
     'private static OutRingLayout.Plan outRingPlan(ViewGroup container, View icons)',
     'private static float stripInset(ViewGroup row, TrioAppearance a, int[] order, int[] widths,',
@@ -41,7 +43,7 @@ $methods=@(
     if(!$m.Success){throw "Production method missing: $_"}
     $m.Value
 }
-foreach($name in @('OutRingLayout.java','NativeRowGuard.java','Refl.java')){
+foreach($name in @('OutRingLayout.java','NativeRowGuard.java','Refl.java','ShadeGeometry.java')){
     Write-Source "io/github/yixing233/hyperduo/$name" ([IO.File]::ReadAllText((Join-Path $trio $name)))
 }
 # The order ids and their codec come from the real Prefs, so the harness cannot disagree
@@ -67,6 +69,12 @@ package android.view;
 public class View {
  public View getResources(){return this;} public View getDisplayMetrics(){return this;}
  public float density=2.5f;
+ public int widthPixels=1200;
+ public void getLocationOnScreen(int[] xy){
+  float x=0,y=0;
+  for(View v=this;v!=null;v=v.parent instanceof View?(View)v.parent:null){x+=v.l+v.tx;y+=v.t+v.ty;}
+  xy[0]=Math.round(x);xy[1]=Math.round(y);
+ }
  public static final int VISIBLE=0,GONE=8,LAYOUT_DIRECTION_RTL=1;
  public int l,t,r,b,mw,mh,visibility=VISIBLE,dir,pl,pt,pr,pb,paddingWrites;
  public float alpha=1,sx=1,sy=1,px,py,tx;
@@ -137,6 +145,25 @@ final class TrioHooks {
  static View meterIn(View host,ViewGroup row){return ((Row)row).meter;}
  static int leftMargin=7,rightMargin=5;
  static boolean islandHideBattery(){return false;}
+ static boolean nativeHeader(Object v){return v instanceof View && ((View)v).parent instanceof BatteryImages;}
+ static final class BatteryImages extends ViewGroup {}
+ static final class MiuiHollowBatteryMeterIconView extends View {}
+ static void testColdHeader(){
+  BatteryImages images=new BatteryImages();
+  View primary=new View(),hollow=new MiuiHollowBatteryMeterIconView(),bolt=new View();
+  images.children=new View[]{primary,bolt,hollow};
+  primary.parent=hollow.parent=bolt.parent=images;
+  primary.visibility=View.GONE;
+  bolt.layout(0,0,24,134);
+  Os4LayoutTest.ok("charging bolt cannot supply battery bounds",!hasReadingFrame(primary));
+  hollow.layout(0,37,84,97);
+  Os4LayoutTest.ok("cold native header has reading bounds",hasReadingFrame(primary) && readingFrame(primary)==hollow);
+  Os4LayoutTest.ok("primary remains hidden",primary.getVisibility()==View.GONE && primary.getWidth()==0);
+  primary.layout(0,37,84,97);
+  Os4LayoutTest.ok("stale primary bounds after style switch",readingFrame(primary)==hollow);
+  primary.visibility=View.VISIBLE;
+  Os4LayoutTest.ok("normal style owns reading bounds",readingFrame(primary)==primary);
+ }
  static int[] outLabelMargins(View row){return new int[]{leftMargin,rightMargin};}
  static int outSignalMargin(View row){return 3;}
  static int perfWidth(PerfLabel perf,String text){return perf.stable;}
@@ -187,6 +214,70 @@ final class TrioAppearance {
  TrioAppearance(int[] order){ outOrder=order; }
 }
 '@
+$morph=[IO.File]::ReadAllText((Join-Path $trio 'ShadeMorph.java'))
+$motionMethods=@('static void align(View source)','private void placeRow()') | ForEach-Object {
+    $m=[regex]::Match($morph,'(?s)'+[regex]::Escape($_)+'[^{}]* \{.*?\n    \}')
+    if(!$m.Success){throw "Missing transition method: $_"}
+    $m.Value
+}
+Write-Source 'io/github/yixing233/hyperduo/ShadeMorph.java' @"
+package io.github.yixing233.hyperduo;
+import android.view.*;
+import static io.github.yixing233.hyperduo.ShadeGeometry.*;
+import static io.github.yixing233.hyperduo.Os4LayoutTest.*;
+final class ShadeMorph {
+ static final class ControlCenterFakeStatusIcons extends ViewGroup {}
+ static final class ControlCenterStatusBarIcon extends ViewGroup {}
+ static final java.util.List<ShadeMorph> rows=new java.util.ArrayList<>();
+ static float position,target;
+ final TrioAppearance a=new TrioAppearance(Prefs.OUT_DEFAULT_ORDER);
+ final ViewGroup row=new ViewGroup(),meter=new ViewGroup();
+ final View icon=new View();
+ View panel;
+ float rowX,meterX,readoutOffset,shift,restRight,startRight,endRight;
+ ShadeMorph(ViewGroup root,float offset){
+  root.tx=offset;
+  row.parent=root;
+  meter.parent=row;
+  ViewGroup wrapper=new ViewGroup();
+  wrapper.parent=meter;
+  icon.parent=wrapper;
+  icon.layout(966,37,1050,97);
+  rows.add(this);
+ }
+ $($motionMethods -join "`n")
+ static void test(){
+  View source=new View();
+  source.layout(984,0,1100,60);
+  ShadeMorph fake=new ShadeMorph(new ControlCenterFakeStatusIcons(),98);
+  ShadeMorph real=new ShadeMorph(new ControlCenterStatusBarIcon(),50);
+  for(float travel:new float[]{75,31}){
+   fake.readoutOffset=real.readoutOffset=travel;
+   align(source);
+   float previous=Float.POSITIVE_INFINITY;
+   for(int frame=0;frame<=100;frame++){
+    position=target=frame/100f;
+    float dx=50*(1-position);
+    real.panel.tx=dx;fake.panel.tx=dx+48;
+    for(ShadeMorph m:rows){
+     m.placeRow();
+     near("battery follows common edge",m.panel.tx+m.row.tx+m.meter.tx,dx);
+     near("both readings retain their baseline",m.row.ty,0);
+    }
+    float x=real.panel.tx+real.row.tx;
+    near("no double image in header crossfade",fake.panel.tx+fake.row.tx,x);
+    ok("readout moves continuously toward expanded position",x<=previous+.001f && (frame==0 || previous-x<3));
+    if(frame==0)near("start at status bar readout",x,50+travel);
+    if(frame==100)near("end at system readout",x,0);
+    previous=x;
+   }
+   real.panel.tx=50;fake.panel.tx=98;
+   real.row.tx=fake.row.tx=0;
+  }
+  rows.clear();
+ }
+}
+"@
 Write-Source 'io/github/yixing233/hyperduo/Os4LayoutTest.java' @'
 package io.github.yixing233.hyperduo;
 import android.view.*;
@@ -226,6 +317,8 @@ public class Os4LayoutTest {
   }
  }
  public static void main(String[] args){
+  TrioHooks.testColdHeader();
+  ShadeMorph.test();
   TrioHooks.testMeter(row());
   for(int dir=0;dir<2;dir++){
    TrioHooks.Row test=row();

@@ -54,7 +54,60 @@ public final class RingSlotsTest {
             valueSizes();
             largerReadings();
             capsuleOutline();
+            shadeMorph();
             System.out.println("PASS: " + checks + " free-ring assertions including pixels");
+        }
+    }
+
+    static void shadeMorph() {
+        float p = 0;
+        for (float target : new float[]{.4f, .18f, 1f, .9f, .1f, .6f, 0f}) {
+            float start = p;
+            for (int frame = 0; frame < 24; frame++) {
+                float next = ShadeGeometry.advance(p, target, frame == 0 ? 0 : 16, frame * 16L);
+                ok(next >= Math.min(p, target) && next <= Math.max(p, target), "no overshoot");
+                if (frame == 0 && start == 1f) {
+                    ok(!ShadeGeometry.atNative(next, target), "retain first reverse frame at 100%");
+                }
+                p = next;
+            }
+            ok(p == target, "reached gesture target " + target);
+        }
+        ok(ShadeGeometry.advance(.1f, 1f, 5000, 0) < .4f, "held gesture cannot skip the morph");
+        ok(ShadeGeometry.advance(.1f, 1f, 210, 210) < .4f, "cold draw leaves intermediate frames");
+        ok(ShadeGeometry.advance(.1f, 1f, 900, 900) == 1f, "fling catches up after missed frames");
+        ok(ShadeGeometry.atNative(1f, 1f), "return ownership at full expansion");
+
+        for (int style : new int[]{Prefs.STYLE_RING, Prefs.STYLE_CAPSULE}) {
+            for (int level : new int[]{0, 76, 100}) {
+                TrioSettings s = base();
+                s.trioStyle = style;
+                s.showSim1 = s.showSim2 = true;
+                s.ringZones = Prefs.decodeLayout(style == Prefs.STYLE_RING ? "7|3|8|" : "7|3,4|8|1,5");
+                s.capsuleCentered = level != 0;
+                TrioState state = new TrioState();
+                state.level = level;
+                state.slotLevels = new int[]{4, 3};
+                state.wifiPresent = false;
+                state.mobileType = "5G";
+                Graphics2D g = new BufferedImage(240, 140, BufferedImage.TYPE_INT_ARGB).createGraphics();
+                int[] digits = {0};
+                Canvas c = new Canvas(g) {
+                    @Override public void drawText(String text, float x, float y, android.graphics.Paint paint) {
+                        if (text.equals(Integer.toString(level))) digits[0]++;
+                        super.drawText(text, x, y, paint);
+                    }
+                };
+                TrioRenderer.MorphParts parts = new TrioRenderer.MorphParts();
+                TrioRenderer.drawState(c, 240, 140, state, s, parts);
+                ok(digits[0] == 0 && parts.size > 0, "no second reading in accessory layer");
+                ok(parts.radius[0] > 0 && parts.radius[1] > 0, "both rows start with dots");
+                ok(parts.topGap > 0 && parts.bottomGap > 0, "both openings retained");
+                ok(parts.active[0] == 4 && parts.active[1] == 3, "capture actual SIM readings");
+                TrioRenderer.drawState(c, 240, 140, state, s);
+                ok(digits[0] == 1, "normal renderer still owns the reading");
+                g.dispose();
+            }
         }
     }
 
@@ -424,10 +477,10 @@ public final class RingSlotsTest {
         }
         Method draw = TrioRenderer.class.getDeclaredMethod("drawFreeRing", Canvas.class, int.class,
                 boolean.class, int.class, int.class, int[].class, String.class, int.class,
-                int.class, TrioAppearance.class, TrioAppearance.Ring.class);
+                int.class, TrioAppearance.class, TrioAppearance.Ring.class, TrioRenderer.MorphParts.class);
         draw.setAccessible(true);
         draw.invoke(null, c, level, false, 3, 4, new int[] {2, 4}, "5GA", 0xffff0000,
-                0xffffffff, TrioAppearance.of(s), r);
+                0xffffffff, TrioAppearance.of(s), r, null);
         g.dispose(); return image;
     }
 
@@ -610,7 +663,7 @@ public final class RingSlotsTest {
     static void assertCapsuleGap(TrioSettings s, String leftLabel, String frame) throws Exception {
         Method draw = TrioRenderer.class.getDeclaredMethod("drawCapsuleLayout", Canvas.class,
                 int.class, boolean.class, boolean.class, int.class, int.class, String.class,
-                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class);
+                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class, TrioRenderer.MorphParts.class);
         draw.setAccessible(true);
         BufferedImage image = new BufferedImage(900, 340, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
@@ -623,7 +676,7 @@ public final class RingSlotsTest {
         canvas.scale(4, 4);
         canvas.translate(10, 10);
         draw.invoke(null, canvas, 100, false, false, -1, 4, "5GA", new int[]{4,4},
-                2, 0xff00ff00, 0xff00ff00, TrioAppearance.of(s), false);
+                2, 0xff00ff00, 0xff00ff00, TrioAppearance.of(s), false, null);
         g.dispose();
         int end = -1, start = image.getWidth();
         for (int y = 0; y < image.getHeight(); y++) for (int x = 0; x < image.getWidth(); x++) {
@@ -639,7 +692,7 @@ public final class RingSlotsTest {
     static void capsuleOutline() throws Exception {
         Method draw = TrioRenderer.class.getDeclaredMethod("drawCapsuleLayout", Canvas.class,
                 int.class, boolean.class, boolean.class, int.class, int.class, String.class,
-                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class);
+                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class, TrioRenderer.MorphParts.class);
         draw.setAccessible(true);
         TrioSettings s = base();
         s.trioStyle = Prefs.STYLE_CAPSULE;
@@ -662,7 +715,7 @@ public final class RingSlotsTest {
                             c.scale(4f, 4f);
                             c.translate(10, 10);
                             draw.invoke(null, c, level, false, false, -1, 4, "5G",
-                                    new int[]{4,4}, 2, 0x80ff0000, 0xff0000ff, TrioAppearance.of(s), false);
+                                    new int[]{4,4}, 2, 0x80ff0000, 0xff0000ff, TrioAppearance.of(s), false, null);
                             g.dispose();
                             if (level == 0) empty = image;
                             // The blue text and dots never contribute red. A double stroke

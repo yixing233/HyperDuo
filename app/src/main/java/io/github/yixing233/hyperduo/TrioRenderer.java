@@ -290,12 +290,37 @@ final class TrioRenderer {
      * through, and the slot it paints into can be asked for nothing else.
      */
     static void drawState(Canvas canvas, int w, int h, TrioState s, TrioSettings cfg) {
+        drawState(canvas, w, h, s, cfg, null);
+    }
+
+    /** Capture moving parts in design coordinates, leaving only accessory ink on the canvas. */
+    static final class MorphParts {
+        final float[] transform = new float[3];
+        final float[] dotX = new float[8], dotY = new float[8], radius = new float[2];
+        final int[] active = new int[2];
+        float valueX, baseline, size, topGap, bottomGap;
+
+        void value(float x, float y, float em) {
+            valueX = x;
+            baseline = y;
+            size = em;
+        }
+
+        void dot(int row, int index, float x, float y, float r, int lit) {
+            dotX[4 * row + index] = x;
+            dotY[4 * row + index] = y;
+            radius[row] = r;
+            active[row] = lit;
+        }
+    }
+
+    static void drawState(Canvas canvas, int w, int h, TrioState s, TrioSettings cfg, MorphParts parts) {
         if (w <= 0 || h <= 0 || s == null || cfg == null) {
             return;
         }
         drawInto(canvas, w, h, s.level, s.charging, s.quickCharging, s.powerSave, s.low,
                 s.wifiPresent ? s.wifiLevel : -1, s.mobileLevel, s.slotLevels, s.mobileType,
-                s.foreground(), cfg, true, s.wifiPresent, true);
+                s.foreground(), cfg, true, s.wifiPresent, true, parts);
     }
 
     /**
@@ -346,14 +371,14 @@ final class TrioRenderer {
                          int fg, TrioSettings cfg, boolean clearWhenDone,
                          boolean wifiConnected) {
         drawInto(canvas, w, h, level, charging, quickCharging, powerSave, low, wifiLevel,
-                mobileLevel, slotLevels, mobileType, fg, cfg, clearWhenDone, wifiConnected, false);
+                mobileLevel, slotLevels, mobileType, fg, cfg, clearWhenDone, wifiConnected, false, null);
     }
 
     private static void drawInto(Canvas canvas, int w, int h, int level, boolean charging,
                          boolean quickCharging, boolean powerSave, boolean low,
                          int wifiLevel, int mobileLevel, int[] slotLevels, String mobileType,
                          int fg, TrioSettings cfg, boolean clearWhenDone,
-                         boolean wifiConnected, boolean liveHost) {
+                         boolean wifiConnected, boolean liveHost, MorphParts parts) {
         if (w <= 0 || h <= 0 || cfg == null) {
             return;
         }
@@ -371,7 +396,7 @@ final class TrioRenderer {
         // drawing lands on. Two copies of the fit - one to draw with and one to
         // hit-test with - is precisely how a hot spot drifts off the thing it
         // names. See designTransform.
-        final float[] transform = TRANSFORM.get();
+        final float[] transform = parts == null ? TRANSFORM.get() : parts.transform;
         if (!designTransform(w, h, appearance, transform, liveHost)) {
             return;
         }
@@ -410,35 +435,18 @@ final class TrioRenderer {
 
         if (capsule) {
             drawCapsuleLayout(canvas, level, charging, quickCharging, wifiLevel, mobileLevel, mobileType,
-                    slots, sims, role, fg, appearance, wifiConnected);
+                    slots, sims, role, fg, appearance, wifiConnected, parts);
         } else if (rect) {
             drawRectLayout(canvas, level, charging, quickCharging, wifiLevel, mobileLevel,
                     slots, sims, mobileType, role, fg, appearance, wifiConnected);
         } else {
-            drawRingLayout(canvas, level, charging, quickCharging, wifiLevel, mobileLevel,
-                    slots, sims, mobileType, role, fg, appearance, wifiConnected);
+            TrioAppearance.Ring ring = appearance.ring(level, charging, wifiLevel, mobileType,
+                    sims, wifiConnected);
+            drawFreeRing(canvas, level, quickCharging, wifiLevel, mobileLevel, slots, mobileType,
+                    role, fg, appearance, ring, parts);
         }
 
         canvas.restoreToCount(save);
-    }
-
-    /**
-     * The ring arrangement.
-     *
-     * <p>The canvas is already scaled into the design space and positioned on the ink
-     * box, so everything here is plain design-unit drawing.
-     *
-     * <p>Which piece goes where is not decided here - {@link TrioAppearance.Ring} has
-     * already resolved the three slots. This method only draws.
-     */
-    private static void drawRingLayout(Canvas canvas, int level, boolean charging,
-                                       boolean quickCharging, int wifiLevel, int mobileLevel,
-                                       int[] slotLevels, int sims, String mobileType, int role,
-                                       int fg, TrioAppearance a, boolean wifiConnected) {
-        final TrioAppearance.Ring r = a.ring(level, charging, wifiLevel, mobileType, sims,
-                wifiConnected);
-        drawFreeRing(canvas, level, quickCharging, wifiLevel, mobileLevel,
-                slotLevels, mobileType, role, fg, a, r);
     }
 
     /**
@@ -502,8 +510,14 @@ final class TrioRenderer {
     /** Explicit slots share the editor's thirds and fit ink on BOTH axes. */
     private static void drawFreeRing(Canvas c, int level, boolean quickCharging, int wifiLevel,
                                      int mobileLevel, int[] levels, String type, int role, int fg,
-                                     TrioAppearance a, TrioAppearance.Ring r) {
-        drawBattery(c, level, role, fg, a, r.gapStart(), r.gapEnd(), r.sweep(), r.arcStart());
+                                     TrioAppearance a, TrioAppearance.Ring r, MorphParts parts) {
+        if (parts == null) {
+            drawBattery(c, level, role, fg, a, r.gapStart(), r.gapEnd(), r.sweep(), r.arcStart());
+        } else {
+            float unit = TrioGeometry.B_R * (float) Math.PI / 360f;
+            parts.topGap = unit * (r.gapEnd() - r.gapStart()) * r.sweep();
+            parts.bottomGap = unit * (360f - r.sweep());
+        }
         for (int z = 0; z < 3; z++) {
             final int part = r.parts[z];
             if (part == Prefs.PART_NONE) continue;
@@ -556,7 +570,7 @@ final class TrioRenderer {
                 // arc's caps. See TrioGeometry.arcRowDotR's four-argument form.
                 drawArcDotRow(c, active, z,
                         TrioGeometry.arcRowDotR(z, a.ringStroke, width, a.dotScaleFactor()),
-                        fg, a);
+                        fg, a, parts);
             } else {
                 final String text = part == Prefs.PART_VALUE ? String.valueOf(level)
                         : part == Prefs.PART_TYPE ? type : TrioState.sClockText;
@@ -569,7 +583,7 @@ final class TrioRenderer {
                     applyWeight(weight);
                     final int suffixScale = part == Prefs.PART_TYPE ? a.typeSuffixScale : 100;
                     if (z == 1 && r.inlineBolt) {
-                        drawInlineCharge(c, text, requested, fg, quickCharging, a);
+                        drawInlineCharge(c, text, requested, fg, quickCharging, a, parts);
                         c.restoreToCount(save);
                         continue;
                     }
@@ -578,6 +592,7 @@ final class TrioRenderer {
                             - TrioGeometry.ZONE_CY[z];
                     final float baseline = inkCentredBaseline(text, fitted, slotCentre);
                     if (part == Prefs.PART_TYPE) drawType(c, text, 0f, baseline, fitted, fg, a);
+                    else if (parts != null && part == Prefs.PART_VALUE) parts.value(cx, cy + baseline, fitted);
                     else {
                         TEXT.setTextAlign(Paint.Align.CENTER);
                         TEXT.setTextSize(fitted);
@@ -592,7 +607,7 @@ final class TrioRenderer {
 
     /** Fit the percentage and charging mark together inside the inner chord. */
     private static void drawInlineCharge(Canvas c, String text, float requested, int fg,
-                                         boolean quickCharging, TrioAppearance a) {
+                                         boolean quickCharging, TrioAppearance a, MorphParts parts) {
         final float h = Math.min(40f, textInkHeight(text, requested));
         final float cy = TrioGeometry.zoneTextCy(1, a.ringStroke);
         final float radius = TrioGeometry.B_R - a.ringStroke * 0.5f - 2f;
@@ -607,7 +622,10 @@ final class TrioRenderer {
         final float y = cy - TrioGeometry.ZONE_CY[1];
         TEXT.setTextAlign(Paint.Align.CENTER);
         TEXT.setColor(fg);
-        c.drawText(text, -(bolt + gap) / 2f, inkCentredBaseline(text, size, y), TEXT);
+        float x = -(bolt + gap) / 2f;
+        float baseline = inkCentredBaseline(text, size, y);
+        if (parts != null) parts.value(TrioGeometry.B_CX + x, TrioGeometry.ZONE_CY[1] + baseline, size);
+        else c.drawText(text, x, baseline, TEXT);
         c.translate((width + gap) / 2f, y);
         c.scale(scale, scale);
         c.translate(-TrioGeometry.BOLT_CX_REF, -TrioGeometry.BOLT_INK_CY);
@@ -642,7 +660,7 @@ final class TrioRenderer {
      * @param radius   dot radius, already fitted to the slot
      */
     private static void drawArcDotRow(Canvas c, int active, int zone, float radius,
-                                      int fg, TrioAppearance a) {
+                                      int fg, TrioAppearance a, MorphParts parts) {
         final int inactive = withAlpha(fg, a.trackAlpha);
         if (zone == 1) {
             // The middle third is not a notch: the ring runs past it on both sides, so
@@ -651,7 +669,9 @@ final class TrioRenderer {
             final float step = radius * 3f;
             for (int dot = 0; dot < 4; dot++) {
                 FILL.setColor(dot < active ? fg : inactive);
-                c.drawCircle((dot - 1.5f) * step, 0f, radius, FILL);
+                float dx = (dot - 1.5f) * step;
+                if (parts != null) parts.dot(0, dot, TrioGeometry.B_CX + dx, TrioGeometry.ZONE_CY[zone], radius, active);
+                else c.drawCircle(dx, 0f, radius, FILL);
             }
             return;
         }
@@ -689,8 +709,8 @@ final class TrioRenderer {
             final float ringX = TrioGeometry.B_CX + rho * (float) Math.sin(angle);
             final float ringY = TrioGeometry.B_CY + sign * rho * (float) Math.cos(angle);
             FILL.setColor(dot < active ? fg : inactive);
-            c.drawCircle(ringX - TrioGeometry.B_CX,
-                    ringY - TrioGeometry.ZONE_CY[zone], radius, FILL);
+            if (parts != null) parts.dot(zone / 2, dot, ringX, ringY, radius, active);
+            else c.drawCircle(ringX - TrioGeometry.B_CX, ringY - TrioGeometry.ZONE_CY[zone], radius, FILL);
         }
     }
 
@@ -753,7 +773,7 @@ final class TrioRenderer {
     private static void drawCapsuleLayout(Canvas canvas, int level, boolean charging,
                                           boolean quickCharging, int wifiLevel, int mobileLevel, String mobileType,
                                           int[] slotLevels, int sims, int role, int fg,
-                                          TrioAppearance a, boolean wifiConnected) {
+                                          TrioAppearance a, boolean wifiConnected, MorphParts parts) {
         final float stroke = a.ringStroke * TrioGeometry.CAP_STROKE_RATIO;
         final TrioAppearance.Capsule cap =
                 a.capsule(level, charging, wifiLevel, mobileType, sims, wifiConnected);
@@ -771,18 +791,24 @@ final class TrioRenderer {
         final float topReach = openingReach(cap, TrioZones.Zone.TOP, stroke, level, mobileType, a);
         final float bottomReach =
                 openingReach(cap, TrioZones.Zone.BOTTOM, stroke, level, mobileType, a);
-        buildCapsuleOutline(CAPSULE, topReach, bottomReach, 1f);
-        STROKE.setColor(level >= 100 ? role : withAlpha(fg, a.trackAlpha));
-        canvas.drawPath(CAPSULE, STROKE);
-
-        if (level > 0 && level < 100) {
-            buildCapsuleOutline(CAPSULE, topReach, bottomReach, level / 100f);
-            STROKE.setColor(role);
+        if (parts != null) {
+            float straight = (TrioGeometry.capRight() - TrioGeometry.CAP_LEFT) / 2f - TrioGeometry.CAP_RADIUS;
+            parts.topGap = openingLength(topReach, straight);
+            parts.bottomGap = openingLength(bottomReach, straight);
+        } else {
+            buildCapsuleOutline(CAPSULE, topReach, bottomReach, 1f);
+            STROKE.setColor(level >= 100 ? role : withAlpha(fg, a.trackAlpha));
             canvas.drawPath(CAPSULE, STROKE);
+
+            if (level > 0 && level < 100) {
+                buildCapsuleOutline(CAPSULE, topReach, bottomReach, level / 100f);
+                STROKE.setColor(role);
+                canvas.drawPath(CAPSULE, STROKE);
+            }
         }
 
         if (cap.dots) {
-            drawCapsuleDots(canvas, mobileLevel, slotLevels, cap.dual, stroke, fg, a, cap);
+            drawCapsuleDots(canvas, mobileLevel, slotLevels, cap.dual, stroke, fg, a, cap, parts);
         }
 
         final String clock = TrioState.sClockText;
@@ -811,12 +837,12 @@ final class TrioRenderer {
                 final boolean alone = left == Prefs.PART_NONE && right == Prefs.PART_NONE;
                 drawCenteredCell(canvas, middle, capsuleText(middle, clock, value, mobileType),
                         capsuleTextSize(middle, height, false, a), mid, cy, alone ? room : cell,
-                        0f, stroke, quickCharging, wifiLevel, fg, a);
+                        0f, stroke, quickCharging, wifiLevel, fg, a, parts);
             }
             drawCenteredCell(canvas, left, leftText, leftSize, x0 + cell / 2f, cy + a.capsuleLeftDy,
-                    cell, a.capsuleLeftDx, stroke, quickCharging, wifiLevel, fg, a);
+                    cell, a.capsuleLeftDx, stroke, quickCharging, wifiLevel, fg, a, parts);
             drawCenteredCell(canvas, right, rightText, rightSize, x1 - cell / 2f, cy + a.capsuleRightDy,
-                    cell, a.capsuleRightDx, stroke, quickCharging, wifiLevel, fg, a);
+                    cell, a.capsuleRightDx, stroke, quickCharging, wifiLevel, fg, a, parts);
         } else {
             final float widths = capsuleTextWidth(left, leftText, leftSize, a)
                     + capsuleTextWidth(right, rightText, rightSize, a);
@@ -826,10 +852,10 @@ final class TrioRenderer {
             final float scale = widths > 0f && widths > room ? Math.max(0f, room) / widths : 1f;
             drawCapsuleCell(canvas, left, leftText, leftSize * scale, SlotAlign.LEFT,
                     TrioGeometry.capLeftIconCx(stroke, left) + a.capsuleLeftDx, cy + a.capsuleLeftDy,
-                    stroke, quickCharging, wifiLevel, fg, a);
+                    stroke, quickCharging, wifiLevel, fg, a, parts);
             drawCapsuleCell(canvas, right, rightText, rightSize * scale, SlotAlign.RIGHT,
                     TrioGeometry.capRightIconCx(stroke, right) + a.capsuleRightDx, cy + a.capsuleRightDy,
-                    stroke, quickCharging, wifiLevel, fg, a);
+                    stroke, quickCharging, wifiLevel, fg, a, parts);
         }
 
         for (int zone = 0; zone <= 2; zone += 2) {
@@ -841,7 +867,7 @@ final class TrioRenderer {
             final float limit = TrioGeometry.capOpeningWidth();
             drawCapsuleCell(canvas, part, text, width > limit ? size * limit / width : size,
                     SlotAlign.CENTRE, TrioGeometry.CAP_INK_X + TrioGeometry.capInkW() * 0.5f,
-                    TrioGeometry.capOpeningCy(zone == 0, stroke), stroke, quickCharging, wifiLevel, fg, a);
+                    TrioGeometry.capOpeningCy(zone == 0, stroke), stroke, quickCharging, wifiLevel, fg, a, parts);
         }
     }
 
@@ -858,17 +884,22 @@ final class TrioRenderer {
 
     private static void drawCenteredCell(Canvas c, int part, String text, float size, float x, float y,
                                          float room, float dx, float stroke, boolean quick, int wifi,
-                                         int fg, TrioAppearance a) {
+                                         int fg, TrioAppearance a, MorphParts parts) {
         if (part == Prefs.PART_NONE || room <= 0f) return;
         final float width = capsuleWidth(part, text, size, stroke, a);
         if (width <= 0f) return;
         // Fit first. A saved nudge on a shorter capsule may only use the leftover room.
         final float scale = Math.min(1f, room / width);
         final float slack = Math.max(0f, (room - width * scale) / 2f);
+        float centre = x + Math.max(-slack, Math.min(dx, slack));
+        if (parts != null && part == Prefs.PART_VALUE) {
+            parts.value(centre, y + size * scale * TrioGeometry.CAP_HEIGHT_RATIO * .5f, size * scale);
+            return;
+        }
         final int save = c.save();
-        c.translate(x + Math.max(-slack, Math.min(dx, slack)), y);
+        c.translate(centre, y);
         c.scale(scale, scale);
-        drawCapsuleCell(c, part, text, size, SlotAlign.CENTRE, 0f, 0f, stroke, quick, wifi, fg, a);
+        drawCapsuleCell(c, part, text, size, SlotAlign.CENTRE, 0f, 0f, stroke, quick, wifi, fg, a, null);
         c.restoreToCount(save);
     }
 
@@ -921,7 +952,7 @@ final class TrioRenderer {
 
     private static void drawCapsuleCell(Canvas c, int part, String text, float size,
                                         SlotAlign align, float cx, float cy, float stroke,
-                                        boolean quickCharging, int wifiLevel, int fg, TrioAppearance a) {
+                                        boolean quickCharging, int wifiLevel, int fg, TrioAppearance a, MorphParts parts) {
         if (part == Prefs.PART_WIFI) {
             drawCapsuleWifi(c, stroke, wifiLevel, fg, a, cx, cy);
         } else if (part == Prefs.PART_BOLT) {
@@ -929,7 +960,11 @@ final class TrioRenderer {
         } else if (text != null && !text.isEmpty() && size > 0f) {
             applyWeight(capsuleWeight(part, a));
             final float baseline = cy + size * TrioGeometry.CAP_HEIGHT_RATIO * 0.5f;
-            if (part == Prefs.PART_TYPE) {
+            if (parts != null && part == Prefs.PART_VALUE) {
+                float half = capsuleTextWidth(part, text, size, a) / 2f;
+                parts.value(cx + (align == SlotAlign.LEFT ? half : align == SlotAlign.RIGHT ? -half : 0f),
+                        baseline, size);
+            } else if (part == Prefs.PART_TYPE) {
                 drawType(c, text, cx, baseline, size, fg, a, align);
             } else {
                 TEXT.setTextSize(size);
@@ -1038,6 +1073,11 @@ final class TrioRenderer {
         if (fraction >= 1f && topReach == 0f && bottomReach == 0f) p.close();
     }
 
+    private static float openingLength(float reach, float straight) {
+        float r = TrioGeometry.CAP_RADIUS;
+        return Math.min(reach, straight) + r * (float) Math.toRadians(capCutAngle(reach - straight, r));
+    }
+
     private static float capCutAngle(float overhang, float radius) {
         return overhang <= 0f ? 0f
                 : (float) Math.toDegrees(Math.asin(Math.min(1f, overhang / radius)));
@@ -1070,7 +1110,7 @@ final class TrioRenderer {
 
     private static void drawCapsuleDots(Canvas c, int level, int[] slotLevels, boolean dual,
                                         float stroke, int fg, TrioAppearance a,
-                                        TrioAppearance.Capsule cap) {
+                                        TrioAppearance.Capsule cap, MorphParts parts) {
         final boolean topRow = cap == null || cap.dotsIn(TrioZones.Zone.TOP);
         final boolean bottomRow = cap == null || cap.dotsIn(TrioZones.Zone.BOTTOM);
         final int top = capsuleRowLevel(cap.topSignal, slotLevels,
@@ -1089,11 +1129,13 @@ final class TrioRenderer {
             final float x = first + i * TrioGeometry.CAP_DOT_PITCH;
             if (topRow) {
                 FILL.setColor(i < topActive ? fg : inactive);
-                c.drawCircle(x, topY, TrioGeometry.CAP_DOT_R, FILL);
+                if (parts != null) parts.dot(0, i, x, topY, TrioGeometry.CAP_DOT_R, topActive);
+                else c.drawCircle(x, topY, TrioGeometry.CAP_DOT_R, FILL);
             }
             if (bottomRow) {
                 FILL.setColor(i < bottomActive ? fg : inactive);
-                c.drawCircle(x, bottomY, TrioGeometry.CAP_DOT_R, FILL);
+                if (parts != null) parts.dot(1, i, x, bottomY, TrioGeometry.CAP_DOT_R, bottomActive);
+                else c.drawCircle(x, bottomY, TrioGeometry.CAP_DOT_R, FILL);
             }
         }
     }

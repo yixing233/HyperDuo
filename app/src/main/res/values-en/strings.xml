@@ -301,7 +301,7 @@
     <string name="capsule_container_title">Capsule shape</string>
     <string name="capsule_container_summary">Length, alignment and offsets. Add a middle item in Component order.</string>
     <string name="shade_native_title">Stock battery in Control center</string>
-    <string name="shade_native_summary">Use the system battery with stacked SIM signals in the Control center header.</string>
+    <string name="shade_native_summary">Pull down to morph the icon into the system battery and stacked signals. Swipe up to reverse the transition.</string>
     <string name="shade_details_title">Customize Control center readings</string>
     <string name="shade_details_summary">Choose power and temperature separately from the status bar.</string>
     <string name="shade_power_title">Charging power in Control center</string>
