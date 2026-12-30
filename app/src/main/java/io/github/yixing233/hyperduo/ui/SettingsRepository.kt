@@ -18,7 +18,14 @@ import androidx.core.content.edit
 import io.github.yixing233.hyperduo.HyperDuoApp
 import io.github.yixing233.hyperduo.Prefs
 import io.github.yixing233.hyperduo.TrioSettings
+import io.github.yixing233.hyperduo.TrioZones.Zone
 import io.github.libxposed.service.XposedService
+
+private val ringZones = listOf(Zone.TOP, Zone.CENTRE, Zone.BOTTOM)
+private val capsuleZones = listOf(Zone.TOP, Zone.LEFT, Zone.MIDDLE, Zone.CENTRE, Zone.BOTTOM)
+
+/** Display order differs from the stable IDs in ring_layout. */
+internal fun placementZones(capsule: Boolean) = if (capsule) capsuleZones else ringZones
 
 /**
  * Reads and writes every setting, and mirrors each write to the Xposed
@@ -141,9 +148,7 @@ class SettingsRepository(context: Context) {
             e.putBoolean(Prefs.styledKey(Prefs.KEY_SHOW_SIM_2, style), next.showSim2)
             e.putInt(Prefs.styledKey(Prefs.KEY_MOBILE_TYPE_MODE, style), next.mobileTypeMode)
         }
-        val editor = preferences().edit()
-        write(editor)
-        editor.commit()
+        preferences().edit(commit = true) { write(this) }
         push(write)
         notifyModule()
     }
@@ -157,21 +162,7 @@ class SettingsRepository(context: Context) {
      */
     fun setRingPartPosition(part: io.github.yixing233.hyperduo.TrioZones.Part, position: Int) {
         val current = TrioSettings.from(preferences(), density)
-        // The choices a caller can pass are the arrangement's own cells, in the order
-        // the dropdown lists them. The capsule lists four (top, left, right, bottom)
-        // and the ring three, so the mapping from "choice number" to "zone" is read
-        // from the same list rather than assumed to be "index - 1". Assuming it was
-        // what wrote the capsule's left cell into the bottom zone.
-        val slots = if (current.trioStyle == Prefs.STYLE_CAPSULE) {
-            listOf(io.github.yixing233.hyperduo.TrioZones.Zone.TOP,
-                io.github.yixing233.hyperduo.TrioZones.Zone.LEFT,
-                io.github.yixing233.hyperduo.TrioZones.Zone.CENTRE,
-                io.github.yixing233.hyperduo.TrioZones.Zone.BOTTOM)
-        } else {
-            listOf(io.github.yixing233.hyperduo.TrioZones.Zone.TOP,
-                io.github.yixing233.hyperduo.TrioZones.Zone.CENTRE,
-                io.github.yixing233.hyperduo.TrioZones.Zone.BOTTOM)
-        }
+        val slots = placementZones(current.trioStyle == Prefs.STYLE_CAPSULE)
         if (position in 1..slots.size) {
             applyRingAssignment(
                 io.github.yixing233.hyperduo.TrioZones.withPiece(
@@ -202,7 +193,7 @@ class SettingsRepository(context: Context) {
      * arcs it has no slot for, or hold a slot it will not fill.
      *
      * <p>The choice is read through the arrangement's own cell list rather than used as a
-     * zone ordinal. The capsule has four cells in the order top, left, right, bottom while
+     * zone ordinal. The capsule uses top, left, middle, right, bottom while
      * the zones are stored as top, centre, bottom, left, so "third choice" is the right-hand
      * interior for the capsule and the bottom band for the ring - the two are not the same
      * ordinal, and assuming they were is what wrote the capsule's third choice into the
@@ -210,16 +201,7 @@ class SettingsRepository(context: Context) {
      */
     fun setWifiPosition(position: Int) {
         val current = TrioSettings.from(preferences(), density)
-        val slots = if (current.trioStyle == Prefs.STYLE_CAPSULE) {
-            listOf(io.github.yixing233.hyperduo.TrioZones.Zone.TOP,
-                io.github.yixing233.hyperduo.TrioZones.Zone.LEFT,
-                io.github.yixing233.hyperduo.TrioZones.Zone.CENTRE,
-                io.github.yixing233.hyperduo.TrioZones.Zone.BOTTOM)
-        } else {
-            listOf(io.github.yixing233.hyperduo.TrioZones.Zone.TOP,
-                io.github.yixing233.hyperduo.TrioZones.Zone.CENTRE,
-                io.github.yixing233.hyperduo.TrioZones.Zone.BOTTOM)
-        }
+        val slots = placementZones(current.trioStyle == Prefs.STYLE_CAPSULE)
         if (position in 1..slots.size) {
             val next = io.github.yixing233.hyperduo.TrioZones.withPiece(
                 current, slots[position - 1].ordinal,
@@ -264,9 +246,11 @@ class SettingsRepository(context: Context) {
     fun setPerfWeight(value: Int) = writeInt(Prefs.KEY_PERF_WEIGHT, value)
 
     /** Size of the in-ring charging bolt, in percent - see [Prefs.KEY_BOLT_SCALE]. */
-    fun setBoltScale(value: Int) = writeInt(Prefs.KEY_BOLT_SCALE, value)
+    fun setBoltScale(value: Int) = writeStyled(style(), Prefs.KEY_BOLT_SCALE) { e, k ->
+        e.putInt(k, value) }
     /** Wi-Fi arcs' size, in percent; see [Prefs.KEY_WIFI_SCALE]. */
-    fun setWifiScale(value: Int) = writeInt(Prefs.KEY_WIFI_SCALE, value)
+    fun setWifiScale(value: Int) = writeStyled(style(), Prefs.KEY_WIFI_SCALE) { e, k ->
+        e.putInt(k, value) }
     /** Drop the network type while Wi-Fi is up; see [Prefs.KEY_TYPE_HIDE_ON_WIFI]. */
     fun setTypeHideOnWifi(value: Boolean) =
         writeBoolean(Prefs.KEY_TYPE_HIDE_ON_WIFI, value)
@@ -274,13 +258,31 @@ class SettingsRepository(context: Context) {
     fun setChargingShowsValue(value: Boolean) =
         writeBoolean(Prefs.KEY_CHARGING_SHOWS_VALUE, value)
 
+    fun setLowShowsValue(value: Boolean) =
+        writeBoolean(Prefs.KEY_LOW_SHOWS_VALUE, value)
+    fun setShadeNative(value: Boolean) =
+        writeBoolean(Prefs.KEY_SHADE_NATIVE, value)
+    fun setShadeDetails(value: Boolean) =
+        writeBoolean(Prefs.KEY_SHADE_DETAILS, value)
+    fun setShadePower(value: Boolean) =
+        writeBoolean(Prefs.KEY_SHADE_POWER, value)
+    fun setShadeTemp(value: Boolean) =
+        writeBoolean(Prefs.KEY_SHADE_TEMP, value)
+    fun setCapsuleCentered(value: Boolean) =
+        writeBoolean(Prefs.KEY_CAPSULE_CENTERED, value)
+    fun setTypeOnSignal(value: Boolean) =
+        writeBoolean(Prefs.KEY_TYPE_ON_SIGNAL, value)
+    fun setInlineBolt(value: Boolean) =
+        writeBoolean(Prefs.KEY_INLINE_BOLT, value)
+
     /**
      * Size of the ring's level-dot rows, in percent - see [Prefs.KEY_DOT_SCALE].
      *
      * <p>One setter for the top and the bottom rows: they are one piece of ink, and the
      * settings screen offers one row for them.
      */
-    fun setDotScale(value: Int) = writeInt(Prefs.KEY_DOT_SCALE, value)
+    fun setDotScale(value: Int) = writeStyled(style(), Prefs.KEY_DOT_SCALE) { e, k ->
+        e.putInt(k, value) }
 
     /**
      * The out-of-ring order, nearest the battery first - see [Prefs.KEY_OUT_ORDER].
@@ -335,24 +337,40 @@ class SettingsRepository(context: Context) {
     // ------------------------------------------------------------------ sizing
 
     fun setLowThreshold(value: Int) = writeInt(Prefs.KEY_LOW_THRESHOLD, value)
-    fun setRingStroke(value: Int) = writeInt(Prefs.KEY_RING_STROKE, value)
-    fun setArcStroke(value: Int) = writeInt(Prefs.KEY_ARC_STROKE, value)
-    fun setValueSize(value: Int) = writeInt(Prefs.KEY_VALUE_SIZE, value)
-    fun setValueWeight(value: Int) = writeInt(Prefs.KEY_VALUE_WEIGHT, value)
-    fun setClockSize(value: Int) = writeInt(Prefs.KEY_CLOCK_SIZE, value)
-    fun setClockWeight(value: Int) = writeInt(Prefs.KEY_CLOCK_WEIGHT, value)
-    fun setTypeSize(value: Int) = writeInt(Prefs.KEY_TYPE_SIZE, value)
+    // The size family is per-arrangement: the ring and the capsule are different
+    // canvases, so each tunes its own type scale, stroke and figure sizes. The
+    // write lands under the CURRENT style's key; the other style keeps its own.
+    fun setRingStroke(value: Int) = writeStyled(style(), Prefs.KEY_RING_STROKE) { e, k ->
+        e.putInt(k, value) }
+    fun setArcStroke(value: Int) = writeStyled(style(), Prefs.KEY_ARC_STROKE) { e, k ->
+        e.putInt(k, value) }
+    fun setValueSize(value: Int) = writeStyled(style(), Prefs.KEY_VALUE_SIZE) { e, k ->
+        e.putInt(k, value) }
+    fun setValueEndSize(value: Int) = writeStyled(style(), Prefs.KEY_VALUE_END_SIZE) { e, k ->
+        e.putInt(k, value) }
+    fun setValueWeight(value: Int) = writeStyled(style(), Prefs.KEY_VALUE_WEIGHT) { e, k ->
+        e.putInt(k, value) }
+    fun setClockSize(value: Int) = writeStyled(style(), Prefs.KEY_CLOCK_SIZE) { e, k ->
+        e.putInt(k, value) }
+    fun setClockWeight(value: Int) = writeStyled(style(), Prefs.KEY_CLOCK_WEIGHT) { e, k ->
+        e.putInt(k, value) }
+    fun setTypeSize(value: Int) = writeStyled(style(), Prefs.KEY_TYPE_SIZE) { e, k ->
+        e.putInt(k, value) }
     fun setOutTypeSize(value: Int) = writeInt(Prefs.KEY_OUT_TYPE_SIZE_DP, value)
     fun setOutSignalSize(value: Int) = writeInt(Prefs.KEY_OUT_SIGNAL_SIZE, value)
     fun setOutTypeMarginLeft(value: Int) = writeInt(Prefs.KEY_OUT_TYPE_MARGIN_LEFT, value)
     fun setOutTypeMarginRight(value: Int) = writeInt(Prefs.KEY_OUT_TYPE_MARGIN_RIGHT, value)
     fun setOutSignalMargin(value: Int) = writeInt(Prefs.KEY_OUT_SIGNAL_MARGIN, value)
-    fun setTypeSuffixScale(value: Int) = writeInt(Prefs.KEY_TYPE_SUFFIX_SCALE, value)
-    fun setTypeWeight(value: Int) = writeInt(Prefs.KEY_TYPE_WEIGHT, value)
+    fun setTypeSuffixScale(value: Int) = writeStyled(style(), Prefs.KEY_TYPE_SUFFIX_SCALE) { e, k ->
+        e.putInt(k, value) }
+    fun setTypeWeight(value: Int) = writeStyled(style(), Prefs.KEY_TYPE_WEIGHT) { e, k ->
+        e.putInt(k, value) }
     fun setTrackAlpha(value: Int) = writeInt(Prefs.KEY_TRACK_ALPHA, value)
 
-    /** Overall size of the trio glyph, in percent - see [Prefs.KEY_GLYPH_SCALE]. */
-    fun setGlyphScale(value: Int) = writeInt(Prefs.KEY_GLYPH_SCALE, value)
+    fun setGlyphHalfPct(value: Int) = writeInt(Prefs.KEY_GLYPH_HALF_PCT, value)
+    fun setGlyphDx(value: Int) = writeInt(Prefs.KEY_GLYPH_DX, value)
+    fun setGlyphDy(value: Int) = writeInt(Prefs.KEY_GLYPH_DY, value)
+    fun setPerfMargin(value: Int) = writeInt(Prefs.KEY_PERF_MARGIN, value)
 
     /** Interior cell nudges; see [Prefs.KEY_CAPSULE_LEFT_DX]. */
     fun setCapsuleLeftDx(value: Int) = writeInt(Prefs.KEY_CAPSULE_LEFT_DX, value)
@@ -419,7 +437,10 @@ class SettingsRepository(context: Context) {
             prefs.putInt(Prefs.KEY_CAPSULE_LENGTH, snapshot.capsuleLength)
             prefs.putInt(Prefs.KEY_PERF_SCALE, snapshot.perfScale)
             prefs.putInt(Prefs.KEY_PERF_WEIGHT, snapshot.perfWeight)
-            prefs.putInt(Prefs.KEY_GLYPH_SCALE, snapshot.glyphScale)
+            prefs.putInt(Prefs.KEY_GLYPH_HALF_PCT, (snapshot.glyphScale * 2).toInt())
+            prefs.putInt(Prefs.KEY_GLYPH_DX, snapshot.glyphDx)
+            prefs.putInt(Prefs.KEY_GLYPH_DY, snapshot.glyphDy)
+            prefs.putInt(Prefs.KEY_PERF_MARGIN, snapshot.perfMargin)
             // A key missing from this list is re-pushed as its default after every
             // framework reconnect, so a chosen font would silently revert on the
             // next bind. This is the list DEVELOPMENT.md calls out for exactly that
@@ -463,6 +484,14 @@ class SettingsRepository(context: Context) {
             prefs.putInt(Prefs.KEY_WIFI_SCALE, snapshot.wifiScale)
             prefs.putBoolean(Prefs.KEY_TYPE_HIDE_ON_WIFI, snapshot.typeHideOnWifi)
             prefs.putBoolean(Prefs.KEY_CHARGING_SHOWS_VALUE, snapshot.chargingShowsValue)
+            prefs.putBoolean(Prefs.KEY_LOW_SHOWS_VALUE, snapshot.lowShowsValue)
+            prefs.putBoolean(Prefs.KEY_SHADE_NATIVE, snapshot.shadeNative)
+            prefs.putBoolean(Prefs.KEY_SHADE_DETAILS, snapshot.shadeDetails)
+            prefs.putBoolean(Prefs.KEY_SHADE_POWER, snapshot.shadePower)
+            prefs.putBoolean(Prefs.KEY_SHADE_TEMP, snapshot.shadeTemp)
+            prefs.putBoolean(Prefs.KEY_CAPSULE_CENTERED, snapshot.capsuleCentered)
+            prefs.putBoolean(Prefs.KEY_TYPE_ON_SIGNAL, snapshot.typeOnSignal)
+            prefs.putBoolean(Prefs.KEY_INLINE_BOLT, snapshot.inlineBolt)
             prefs.putInt(Prefs.KEY_DOT_SCALE, snapshot.dotScale)
             prefs.putString(Prefs.KEY_OUT_ORDER, Prefs.encodeOutOrder(snapshot.outOrder))
 
@@ -524,11 +553,8 @@ class SettingsRepository(context: Context) {
             return
         }
         runCatching {
-            val editor = bound.getRemotePreferences(Prefs.NAME).edit()
-            block(editor)
-            // commit() rather than apply(): the value has to be visible in the
-            // hooked process before the next status-bar frame is drawn.
-            editor.commit()
+            // Finish the write before notifying SystemUI about this snapshot.
+            bound.getRemotePreferences(Prefs.NAME).edit(commit = true) { block(this) }
         }.onFailure { Log.e(TAG, "cannot push settings to framework", it) }
     }
 

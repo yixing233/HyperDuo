@@ -28,9 +28,6 @@
     <string name="drawing_priority_showing">#1 · showing now</string>
     <string name="drawing_pick_in_zone">In ring</string>
     <string name="drawing_pick_elsewhere">Elsewhere</string>
-    <string name="drawing_pick_showing_now">This is the one being shown.</string>
-    <string name="drawing_pick_promote_summary">Already in this third; tapping moves it to the front.</string>
-    <string name="drawing_pick_move_summary">Currently in %1$s; tapping moves it here and leaves %1$s empty.</string>
     <string name="drawing_move_title">Move it here?</string>
     <string name="drawing_move_summary">%1$s is currently in %2$s. Moving it here takes it out of %2$s.</string>
     <string name="drawing_move_confirm">Move here</string>
@@ -66,10 +63,8 @@
     <string name="drawing_master_off">The master switch is off: the preview still draws the style you pick, but the status bar will not.</string>
     <string name="drawing_settings_title">Settings for “%1$s”</string>
     <string name="drawing_settings_none">This part has no size or colour of its own.</string>
-    <string name="drawing_close">Close</string>
     <string name="drawing_part_appearance">Overall appearance</string>
     <string name="drawing_part_readouts">Power and temperature</string>
-    <string name="drawing_parts_title">Component appearance</string>
     <string name="drawing_outside_title">Outside components</string>
     <string name="out_order_move_in">Move toward the battery</string>
     <string name="out_order_move_out">Move outwards</string>
@@ -99,6 +94,8 @@
     <string name="show_sim_2_title">SIM 2 dots</string>
     <string name="show_sim_2_summary">Draw SIM 2\'s level as its own row of four dots.</string>
 
+    <string name="low_shows_value_title">Prioritize the percentage at low battery</string>
+    <string name="low_shows_value_summary">When the percentage is in the ring centre, it takes priority at or below the low battery threshold. The original order returns above it.</string>
     <string name="charging_shows_value_title">Show the percentage while charging</string>
     <string name="charging_shows_value_summary">Puts the number in the ring’s middle while charging and restores the previous content on unplug. Ring style only.</string>
     <string name="show_value_title">Show battery number</string>
@@ -107,10 +104,10 @@
     <string name="show_bolt_title">Bolt while charging</string>
     <string name="bolt_scale_placed_hint">the charging bolt in the component order</string>
     <string name="bolt_scale_title">Charging bolt size</string>
-    <string name="bolt_scale_summary">The default is 100% and the slider covers 60–160%.</string>
+    <string name="bolt_scale_summary" formatted="false">The default is 100% and the slider covers 60–160%.</string>
     <string name="show_bolt_summary">Show a bolt in the ring while charging.</string>
     <string name="dot_scale_title">In-ring signal dot size</string>
-    <string name="dot_scale_summary">One size for both the top and the bottom row. The default 100% makes each dot as thick as the ring; the slider covers 50–160%, and growing stops where the openings run out of room.</string>
+    <string name="dot_scale_summary" formatted="false">One size for both the top and the bottom row. The default 100% makes each dot as thick as the ring; the slider covers 50–160%, and growing stops where the openings run out of room.</string>
 
     <string name="type_hide_on_wifi_title">Hide the network type on Wi-Fi</string>
     <string name="type_hide_on_wifi_summary">Drops the label while Wi-Fi is connected; it comes back when the connection does.</string>
@@ -131,10 +128,16 @@
     <string name="perf_temp_title">Battery temperature</string>
 
     <string name="glyph_scale_title">Overall icon size</string>
-    <string name="glyph_scale_summary">The default is 100% and the slider covers 60–100%.</string>
+    <string name="glyph_scale_summary" formatted="false">60–125%, in steps of 0.5%. Default 100%.</string>
+    <string name="glyph_dx_title">Horizontal offset</string>
+    <string name="glyph_dx_summary">Move the icon and its outside readings left (−) or right (+).</string>
+    <string name="glyph_dy_title">Vertical offset</string>
+    <string name="glyph_dy_summary">Move the icon and its outside readings up (−) or down (+).</string>
+    <string name="perf_margin_title">Reading gap</string>
+    <string name="perf_margin_summary">Space towards the battery, 0–16dp. Default 2dp.</string>
 
     <string name="perf_scale_title">Overall reading size</string>
-    <string name="perf_scale_summary">The default is 100% and the slider covers 60–150%.</string>
+    <string name="perf_scale_summary" formatted="false">The default is 100% and the slider covers 60–150%.</string>
     <string name="perf_weight_title">Reading weight</string>
     <string name="perf_weight_summary">The default is 700 and the slider covers 100–900.</string>
 
@@ -156,7 +159,7 @@
     <string name="color_reset_confirm">Reset</string>
 
     <string name="low_threshold_title">Low battery threshold</string>
-    <string name="low_threshold_summary">The default is 20% and the slider covers 5–50%.</string>
+    <string name="low_threshold_summary" formatted="false">The default is 20% and the slider covers 5–50%.</string>
 
     <string name="stroke_title">Ring stroke</string>
     <string name="stroke_summary">The default is 14dp and the slider covers 4–16dp.</string>
@@ -164,28 +167,30 @@
     <string name="stroke_summary_rect">The default is 14dp and the slider covers 4–16dp.</string>
 
     <string name="wifi_scale_title">Wi-Fi arc size</string>
-    <string name="wifi_scale_summary">Default 100%, range 60–160%. Scales inside the room each arrangement fits the arcs to.</string>
+    <string name="wifi_scale_summary" formatted="false">Default 100%, range 60–160%. Scales inside the room each arrangement fits the arcs to.</string>
     <string name="arc_stroke_title">Arc stroke</string>
     <string name="arc_stroke_summary">The default is 12dp and the slider covers 3–16dp.</string>
     <string name="arc_stroke_summary_rect">The default is 12dp and the slider covers 3–16dp.</string>
 
-    <string name="value_size_title">Number size</string>
-    <string name="value_size_summary">The default is 36 and the slider covers 16–44 (up to 56 when centred in the ring).</string>
+    <string name="value_size_title">Number size (centre)</string>
+    <string name="value_size_summary">Up to 80 in the ring centre and capsule. Numbers shrink to fit.</string>
+    <string name="value_end_size_title">Number size (top/bottom)</string>
+    <string name="value_end_size_summary">Sets both ring openings from 16 to 42. Three-digit numbers shrink to fit the opening.</string>
 
     <string name="value_weight_title">Number weight</string>
     <string name="value_weight_summary">The default is 700 and the slider covers 100–900.</string>
 
     <string name="clock_size_title">Clock size</string>
-    <string name="clock_size_summary">The default is 36 and the slider covers 16–44.</string>
+    <string name="clock_size_summary">Default 36. Up to 64 in the ring and 80 in the capsule. Text shrinks to fit.</string>
 
     <string name="clock_weight_title">Clock weight</string>
     <string name="clock_weight_summary">The default is 700 and the slider covers 100–900.</string>
 
     <string name="type_size_title">Network type size</string>
-    <string name="type_size_summary">The default is 32 and the slider covers 16–44.</string>
+    <string name="type_size_summary">Default 32. Up to 64 in the ring and 80 in the capsule. Text shrinks to fit.</string>
 
     <string name="out_type_size_title">Out-of-ring type size</string>
-    <string name="out_type_size_summary">The default is 14dp and the slider covers 8–26dp.</string>
+    <string name="out_type_size_summary">Default 14dp, adjustable from 8–26dp. The label shrinks to fit the status bar height.</string>
 
     <string name="out_type_margin_left_title">Out-of-ring type margin, left</string>
     <string name="out_type_margin_left_summary">The default is 2dp and the slider covers 0–16dp.</string>
@@ -194,7 +199,7 @@
     <string name="out_type_margin_right_summary">The default is 2dp and the slider covers 0–16dp.</string>
 
     <string name="type_suffix_scale_title">The A in 5GA</string>
-    <string name="type_suffix_scale_summary">The default is 65% and the slider covers 50–100%.</string>
+    <string name="type_suffix_scale_summary" formatted="false">The default is 65% and the slider covers 50–100%.</string>
 
     <string name="type_weight_title">Network type weight</string>
     <string name="type_weight_summary">The default is 700 and the slider covers 100–900.</string>
@@ -298,7 +303,19 @@
     
     <!-- Capsule interior cell nudges, in design units. -->
     <string name="capsule_container_title">Capsule shape</string>
-    <string name="capsule_container_summary">Length, and where each cell sits.</string>
+    <string name="capsule_container_summary">Length, alignment and offsets. Add a middle item in Component order.</string>
+    <string name="shade_native_title">Stock battery in Control center</string>
+    <string name="shade_native_summary">Use the system battery with stacked SIM signals in the Control center header.</string>
+    <string name="shade_details_title">Customize Control center readings</string>
+    <string name="shade_details_summary">Choose power and temperature separately from the status bar.</string>
+    <string name="shade_power_title">Charging power in Control center</string>
+    <string name="shade_temp_title">Battery temperature in Control center</string>
+    <string name="capsule_centered_title">Center items in their cells</string>
+    <string name="capsule_centered_summary">A single item uses the full width. Adding a middle item centers all three cells automatically.</string>
+    <string name="type_on_signal_title">Network type above signal bars</string>
+    <string name="type_on_signal_summary">When both the network type and stacked signal are outside the ring, show them in one column.</string>
+    <string name="inline_bolt_title">Charging bolt beside percentage</string>
+    <string name="inline_bolt_summary">Show the bolt beside the percentage in the ring center unless another slot already shows it.</string>
     <string name="capsule_length_title">Capsule length</string>
     <string name="capsule_length_summary">Default 0, range -30 to 60. Lengthens the straight run between the two caps, so the capsule widens; the caps and the height stay as they are.</string>
     <string name="capsule_nudge_left_dx_title">Left cell horizontal</string>

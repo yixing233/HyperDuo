@@ -10,10 +10,13 @@
 
 package io.github.yixing233.hyperduo;
 
+import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.net.ConnectivityManager;
 import android.net.NetworkInfo;
 import android.net.Network;
@@ -78,20 +81,31 @@ final class WifiPresence {
             }
             registered = true;
             refresh(context);
-            final ConnectivityManager cm = context.getSystemService(ConnectivityManager.class);
-            if (cm != null) {
-                cm.registerNetworkCallback(new NetworkRequest.Builder()
-                        .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
-                        new ConnectivityManager.NetworkCallback() {
-                            @Override public void onAvailable(Network network) { scheduleRefresh(context); }
-                            @Override public void onLost(Network network) { scheduleRefresh(context); }
-                            @Override public void onCapabilitiesChanged(Network network,
-                                    NetworkCapabilities capabilities) { scheduleRefresh(context); }
-                        });
-            }
+            watchNetwork(context);
         } catch (RuntimeException ignored) {
             // Unknown remains on the existing ROM-compatible icon fallback.
         }
+    }
+
+    // These calls use SystemUI's permissions. Lint sees only the manager's manifest.
+    private static ConnectivityManager connectivityForHost(Context context) {
+        if (context.checkSelfPermission(Manifest.permission.ACCESS_NETWORK_STATE)
+                != PackageManager.PERMISSION_GRANTED) return null;
+        return context.getSystemService(ConnectivityManager.class);
+    }
+
+    @SuppressLint("MissingPermission")
+    private static void watchNetwork(Context context) {
+        final ConnectivityManager cm = connectivityForHost(context);
+        if (cm == null) return;
+        cm.registerNetworkCallback(new NetworkRequest.Builder()
+                .addTransportType(NetworkCapabilities.TRANSPORT_WIFI).build(),
+                new ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(Network network) { scheduleRefresh(context); }
+                    @Override public void onLost(Network network) { scheduleRefresh(context); }
+                    @Override public void onCapabilitiesChanged(Network network,
+                            NetworkCapabilities capabilities) { scheduleRefresh(context); }
+                });
     }
 
     // Broadcast delivery may precede ConnectivityManager's connected snapshot.
@@ -109,6 +123,7 @@ final class WifiPresence {
         });
     }
 
+    @SuppressLint("MissingPermission")
     @SuppressWarnings("deprecation")
     private static void refresh(Context context) {
         try {
@@ -121,13 +136,14 @@ final class WifiPresence {
                 publish(false);
                 return;
             }
-            final ConnectivityManager connectivity =
-                    context.getSystemService(ConnectivityManager.class);
+            final ConnectivityManager connectivity = connectivityForHost(context);
+            if (connectivity == null) {
+                connected = null;
+                return;
+            }
             // TYPE_WIFI observes Wi-Fi even when mobile/VPN is the default route.
-            final NetworkInfo network = connectivity == null ? null
-                    : connectivity.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
-            if (enabled && connectivity == null) return;
-            final boolean next = enabled && network != null && network.isConnected();
+            final NetworkInfo network = connectivity.getNetworkInfo(ConnectivityManager.TYPE_WIFI);
+            final boolean next = network != null && network.isConnected();
             final int before = TrioState.sWifiLevel;
             publish(next);
             if (!next) {
@@ -140,8 +156,10 @@ final class WifiPresence {
                 }
             }
             if (before != TrioState.sWifiLevel) TrioHooks.invalidateHosts();
+        } catch (SecurityException denied) {
+            connected = null;
         } catch (RuntimeException ignored) {
-            // Permissions/ROM differences must not crash SystemUI.
+            // ROM differences must not crash SystemUI.
         }
     }
 

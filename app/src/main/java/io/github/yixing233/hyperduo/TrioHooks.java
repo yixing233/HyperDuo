@@ -24,6 +24,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewParent;
+import android.view.ViewTreeObserver;
 import android.widget.TextView;
 
 import java.lang.ref.WeakReference;
@@ -161,19 +162,54 @@ final class TrioHooks {
      * <p>The bolt is not here: it is not a status-bar icon slot but a child of
      * the battery view, handed back through {@link #BOLT_STYLE}.
      */
+    private static boolean inControlCenter(Object view) {
+        // Only the dedicated header. Keyguard shares NotificationShadeWindowView.
+        for (Object v = view; v instanceof View; v = ((View) v).getParent()) {
+            if (v.getClass().getName().endsWith(".ControlCenterHeaderView")) return true;
+        }
+        return false;
+    }
+
+    private static boolean nativeHeader(Object view) {
+        final TrioAppearance a = TrioConfig.appearance();
+        return a.glyph && a.shadeNative && inControlCenter(view);
+    }
+
+    private static TrioAppearance rowAppearance(View view) {
+        final TrioAppearance a = TrioConfig.appearance();
+        return (a.shadeDetails || a.shadeNative) && inControlCenter(view)
+                ? TrioConfig.appearance(true) : a;
+    }
+
+    private static List<String> slotsForRow(Object view) {
+        return nativeHeader(view) ? MOBILE_SLOTS : foldedSlots();
+    }
+
     private static List<String> foldedSlots() {
         final TrioAppearance a = TrioConfig.appearance();
         if (!a.glyph) {
             return Collections.emptyList();
         }
-        final List<String> slots = new ArrayList<>(MANAGED_SLOTS.size());
-        if (a.ownsWifi()) {
+        // Four combinations of the two conditions below, and both are read from
+        // one immutable snapshot - so the answer is memoised per snapshot and
+        // per flag pair instead of being rebuilt on every layout pass. This runs
+        // from settle(), i.e. once per icon container per layout, and a shade
+        // pull lays those containers out on every frame.
+        final TrioAppearance.Ownership ownership = ownership();
+        final boolean wifi = ownership.wifi;
+        final boolean mobile = ownership.mobile;
+        final TrioSettings source = TrioConfig.get();
+        if (sFoldedSource == source
+                && sFoldedWifi == wifi && sFoldedMobile == mobile) {
+            return sFolded;
+        }
+        final List<String> slots =
+                new ArrayList<>(MANAGED_SLOTS.size());
+        if (wifi) {
             // The island is the one state that hands Wi-Fi back while the module
             // draws it: the battery is hidden, so the glyph cannot carry the
             // arcs and the user asked for the native icon to take over.
-            if (!islandHideBattery()) {
-                slots.addAll(WIFI_SLOTS);
-            }
+            slots.addAll(WIFI_SLOTS);
         }
         // The mobile slot is folded exactly while the module draws the signal
         // itself: as the glyph's dots, or as the out-of-ring reading. Leaving it
@@ -183,11 +219,28 @@ final class TrioHooks {
         // module draws the signal (out of ring, since the glyph is gone), not
         // whether the user asked for it - so the fold condition is untouched and
         // the reading takes over in syncOutSignal.
-        if (a.foldsMobile()) {
+        if (mobile) {
             slots.addAll(MOBILE_SLOTS);
         }
-        return slots;
+        final List<String> frozen = Collections.unmodifiableList(slots);
+        sFolded = frozen;
+        sFoldedSource = source;
+        sFoldedWifi = wifi;
+        sFoldedMobile = mobile;
+        return frozen;
     }
+
+    /**
+     * The last {@link #foldedSlots()} answer and the snapshot it came from.
+     *
+     * <p>Returned read-only, because more than one caller holds it across the
+     * call - {@code settle()} iterates it while laying children out - and a
+     * shared mutable list would let one caller's edit change another's answer.
+     */
+    private static volatile List<String> sFolded = Collections.emptyList();
+    private static volatile TrioSettings sFoldedSource;
+    private static volatile boolean sFoldedWifi;
+    private static volatile boolean sFoldedMobile;
 
     /**
      * Whether the module should be drawing the out-of-ring signal reading.
@@ -209,8 +262,114 @@ final class TrioHooks {
      * stays and this draws nothing.
      */
     private static boolean outSignalWanted() {
+        return ownership().outSignal;
+    }
+
+    /** The status bar's meter supplies battery readings before its icon is refreshed. */
+    private static WeakReference<View> sOwnershipMeter;
+    private static Field sMeterLevelField;
+    private static Field sMeterChargingField;
+    private static OwnershipFrame sOwnershipFrame;
+
+    /** The same resolved frame is reused by every hide/restore check until an input changes. */
+    private static final class OwnershipFrame {
+        final TrioAppearance appearance;
+        final int level, wifiLevel, sims;
+        final boolean charging, wifiPresent, clockAvailable, island;
+        final String type;
+        final TrioAppearance.Ownership ownership;
+
+        OwnershipFrame(TrioAppearance appearance, int level, boolean charging,
+                       int wifiLevel, String type, int sims, boolean wifiPresent,
+                       boolean clockAvailable, boolean island) {
+            this.appearance = appearance;
+            this.level = level;
+            this.charging = charging;
+            this.wifiLevel = wifiLevel;
+            this.type = type;
+            this.sims = sims;
+            this.wifiPresent = wifiPresent;
+            this.clockAvailable = clockAvailable;
+            this.island = island;
+            ownership = appearance.ownership(level, charging, wifiLevel, type, sims,
+                    wifiPresent, clockAvailable, island);
+        }
+    }
+
+    private static TrioAppearance.Ownership ownership() {
+        final WeakReference<View> reference = sOwnershipMeter;
+        return ownership(reference == null ? null : reference.get());
+    }
+
+    /** Uses the meter's new battery state even inside updateChargeAndText's callback. */
+    private static TrioAppearance.Ownership ownership(Object meter) {
         final TrioAppearance a = TrioConfig.appearance();
-        return a.stackedOut() || (islandHideBattery() && a.foldsMobile());
+        if (!a.glyph || meter == null) return TrioAppearance.Ownership.NONE;
+        final int level = Refl.getInt(sMeterLevelField, meter, -1);
+        final boolean charging = Refl.getBool(sMeterChargingField, meter, false);
+        final boolean wifiPresent = TrioState.sWifiPresent;
+        final int wifiLevel = wifiPresent ? TrioState.sWifiLevel : -1;
+        final int[] slots = TrioState.sSlotLevels;
+        final int sims = (slots[0] >= 0 ? 1 : 0) + (slots[1] >= 0 ? 1 : 0);
+        final String type = TrioState.sMobileType == null ? "" : TrioState.sMobileType;
+        final boolean clockAvailable = !TrioState.sClockText.isEmpty();
+        final boolean island = islandHideBattery();
+        final OwnershipFrame cached = sOwnershipFrame;
+        if (cached != null && cached.appearance == a && cached.level == level
+                && cached.charging == charging && cached.wifiLevel == wifiLevel
+                && cached.sims == sims && cached.wifiPresent == wifiPresent
+                && cached.clockAvailable == clockAvailable && cached.island == island
+                && cached.type.equals(type)) {
+            return cached.ownership;
+        }
+        final OwnershipFrame frame = new OwnershipFrame(a, level, charging, wifiLevel,
+                type, sims, wifiPresent, clockAvailable, island);
+        sOwnershipFrame = frame;
+        return frame.ownership;
+    }
+
+    private static final Handler OWNERSHIP_MAIN = new Handler(Looper.getMainLooper());
+    private static boolean sOwnershipSyncPosted;
+    private static int sAppliedOwnership = -1;
+
+    /**
+     * A draw may discover a new winner, but must not edit the view tree itself.
+     * Coalesce changes into one main-thread pass, re-reading the latest state there.
+     */
+    static void refreshOwnership() {
+        if (Looper.myLooper() != Looper.getMainLooper()) {
+            OWNERSHIP_MAIN.post(TrioHooks::refreshOwnership);
+            return;
+        }
+        if (ownership().mask == sAppliedOwnership || sOwnershipSyncPosted) return;
+        sOwnershipSyncPosted = true;
+        OWNERSHIP_MAIN.post(new Runnable() {
+            @Override
+            public void run() {
+                sOwnershipSyncPosted = false;
+                final TrioAppearance.Ownership current = ownership();
+                if (current.mask == sAppliedOwnership) return;
+                final int changed = sAppliedOwnership ^ current.mask;
+                sAppliedOwnership = current.mask;
+                refoldContainers();
+                if ((changed & ((1 << Prefs.PART_WIFI) | (1 << Prefs.PART_MOBILE))) != 0) {
+                    syncKeyguardRows();
+                }
+                if ((changed & ((1 << Prefs.PART_BOLT) | (1 << Prefs.PART_VALUE))) != 0) {
+                    applyMeterText(liveMeters());
+                }
+                applyClockVisibility();
+                if ((changed & (1 << Prefs.PART_COUNT)) != 0) {
+                    final List<TrioState> hosts;
+                    synchronized (HOSTS) { hosts = new ArrayList<>(HOSTS); }
+                    for (TrioState state : hosts) {
+                        syncOutSignal(state.host);
+                        syncPerfLabel(state.host);
+                        syncOutTypeLabel(state.host);
+                    }
+                }
+            }
+        });
     }
 
     /**
@@ -232,14 +391,14 @@ final class TrioHooks {
             Collections.synchronizedList(new ArrayList<TrioState>());
 
     /** The status bar's icon container, kept for {@link #resources()}. */
-    private static volatile Object sStatusIconContainer;
+    private static volatile WeakReference<View> sStatusIconContainer = new WeakReference<>(null);
     /**
      * The status bar view itself ({@code MiuiPhoneStatusBarView}), the row the
      * glyph shares with the clock, the notification icons and the system icons.
      * Kept so {@link #invalidateHosts()} can ask that one row to lay out again
      * instead of the keyguard's and the control centre's copies of it.
      */
-    private static volatile View sStatusBarView;
+    private static volatile WeakReference<View> sStatusBarView = new WeakReference<>(null);
 
     /** {@code MiuiStatusBatteryContainer}, resolved once. */
     private static volatile Class<?> sBatteryContainerClass;
@@ -334,15 +493,8 @@ final class TrioHooks {
     /** Hard cap on container headers, including {@code owned} flips. */
     private static volatile int sDiagHeaders;
 
-    /**
-     * The status bar's own clock, once the bar has been inflated.
-     *
-     * <p>Held as a strong reference on purpose, unlike the host and container
-     * maps: there is one status bar and one clock for the life of the process, so
-     * this cannot pin a discarded view - and the visibility has to be re-asserted
-     * on a layout path that must not go looking for the clock every frame.
-     */
-    private static volatile View sStatusClock;
+    /** The attached bar owns the clock. Reinflation must release the previous window. */
+    private static volatile WeakReference<View> sStatusClock = new WeakReference<>(null);
     /** {@code MiuiClock.setMultiTaskVisibility(int)}, resolved once. */
     private static volatile Method sClockSetter;
     /** Whether the clock currently carries the module's hiding. */
@@ -481,6 +633,7 @@ final class TrioHooks {
                         // does in the same pass.
                         v.requestLayout();
                     }
+                    syncGlyphPlacement(v);
                     // Either mounts or removes it, so this covers switching the
                     // network type to Out of ring, away from it, and off. Posted
                     // rather than called inline because it may add a view, which
@@ -529,6 +682,7 @@ final class TrioHooks {
         // The bar's own clock follows the same switch the capsule's does, and both
         // directions matter: leaving the capsule has to give the time back.
         applyClockVisibility();
+        refreshOwnership();
     }
 
     /**
@@ -562,7 +716,7 @@ final class TrioHooks {
         for (int i = 0; i < containers.size(); i++) {
             foldAndSettle(containers.get(i));
         }
-        foldAndSettle(sStatusIconContainer);
+        foldAndSettle(sStatusIconContainer.get());
     }
 
     private static void foldAndSettle(Object container) {
@@ -616,36 +770,11 @@ final class TrioHooks {
                 @Override
                 public void run() {
                     final TrioAppearance a = TrioConfig.appearance();
-                    final Object charging = Refl.get(sChargingViewField, meter);
-                    // The PR's repair, kept under main's predicate. Both sides ask
-                    // hidesNativeBolt(); the difference is only how the hand-back is
-                    // performed - a bare showIfHidden leaves the bolt dark whenever MIUI
-                    // has not happened to re-run its own style pass, because
-                    // updateChargeAndText only reveals the charging view while
-                    // mBatteryStyle is 1 or 2 and the module forces it to 0.
-                    if (!a.hidesNativeBolt()) {
-                        Refl.set(sBatteryStyleField, meter, Integer.valueOf(BOLT_STYLE));
-                        showIfHidden(charging);
-                        // Asking for the bolt is what performs MIUI's view swap: the
-                        // style-1 branch hides mBatteryIconView - the view the trio is
-                        // painted on - and shows the hollow outline. Put the pair back.
-                        showIfHidden(Refl.get(sBatteryIconViewField, meter));
-                        hide(Refl.get(sHollowBatteryIconViewField, meter));
-                    } else {
-                        hide(charging);
+                    if (a.glyph && !nativeHeader(meter)) {
+                        applyOwnedMeterStyle(meter, ownership(meter));
                     }
-                    // The percentage text is ours to hide the whole time the
-                    // module is on, whichever sub-toggles are set.
-                    final Object percent = Refl.get(sPercentContainerField, meter);
-                    if (a.glyph && !a.handsBackPercentage()) {
-                        hide(percent);
-                    } else {
-                        showIfHidden(percent);
-                    }
-                    // Let MIUI re-derive the bolt from the battery state. It only
-                    // runs the text refresh on its own battery callbacks, and this
-                    // is a settings change, so without the call the hand-back
-                    // would wait for the next charge event.
+                    // Let MIUI decide whether the released children belong on screen.
+                    // A visibility flip alone does not restore their measurement or style.
                     Refl.invoke(sUpdateChargeAndTextField, meter);
                 }
             });
@@ -850,15 +979,16 @@ final class TrioHooks {
                         final Object self = chain.getThisObject();
                         final Object icons = Refl.get(iconsField, self);
                         if (icons instanceof View) {
-                            sStatusIconContainer = icons;
+                            sStatusIconContainer = new WeakReference<>((View) icons);
                             syncSlots(icons);
                         }
                         if (self instanceof View) {
-                            sStatusBarView = (View) self;
+                            sStatusBarView = new WeakReference<>((View) self);
                             // The only hook callback that runs early enough on a
                             // real SystemUI context. TrioConfig ignores repeat
                             // calls, so this stays a one-shot.
                             TrioConfig.installReceiver(((View) self).getContext());
+                            ClockTicker.start(((View) self).getContext());
                         }
                         return result;
                     }
@@ -886,7 +1016,8 @@ final class TrioHooks {
                         // Return the slot before native onDraw can use it. Doing
                         // this afterwards leaves a stale glyph in the first off
                         // or island frame, and clearTint alone loses native tint.
-                        final boolean paint = TrioConfig.get().enabled && !islandHideBattery();
+                        final boolean nativeBattery = nativeHeader(self);
+                        final boolean paint = TrioConfig.get().enabled && !islandHideBattery() && !nativeBattery;
                         if (self instanceof View && !paint) {
                             GlyphDrawable.uninstall((View) self);
                         }
@@ -901,6 +1032,16 @@ final class TrioHooks {
                             // so it is handed over here rather than at hook install
                             // time, when there may be no context at all.
                             TrioState.attachContext(((View) self).getContext());
+                            if (nativeBattery && stateFor((View) self) == null) {
+                                // Keep a host for the two SIMs and optional readings, even
+                                // though the original battery drawable owns this frame.
+                                registerHost((View) self);
+                                ((View) self).post(() -> {
+                                    View row = batteryContainerOf((View) self);
+                                    View meter = row == null ? null : meterIn((View) self, row);
+                                    if (meter != null && nativeHeader(meter)) reapplyStyle(meter);
+                                });
+                            }
                         }
                         // Just the master switch: whether to paint at all. The
                         // renderer resolves the rest of the switches itself -
@@ -915,6 +1056,7 @@ final class TrioHooks {
                                 state = registerHost(host);
                             }
                             state.refresh();
+                            refreshOwnership();
                             // MIUI's dark-mode pass ends at this view's own
                             // invalidate() and nowhere else, so a tint change is
                             // visible here first - and the out-of-ring views are
@@ -971,10 +1113,8 @@ final class TrioHooks {
         // this one view widens the battery slot and the bar makes room for it on
         // its own.
         //
-        // Only for the capsule. The ring and the rectangle are as tall as they are
-        // wide and are content in the stock box, so they are left exactly as MIUI
-        // measured them - a pass-through, not a re-measure, so nothing about the
-        // other two arrangements can shift.
+        // The capsule needs its aspect ratio. An enlarged ring needs extra
+        // height to keep the drawable sharp and inside the native slot.
         final int c = hook(module, Refl.method(icon, "onMeasure", int.class, int.class),
                 "hyperduo-icon-measure", new XposedInterface.Hooker() {
                     @Override
@@ -987,26 +1127,18 @@ final class TrioHooks {
                         final View view = (View) self;
                         try {
                             final TrioAppearance a = TrioConfig.appearance();
-                            if (!a.glyph || !a.capsule) {
+                            final float growth = Math.max(1f, a.glyphFit());
+                            if (!a.glyph || islandHideBattery() || nativeHeader(view) || (!a.capsule && growth == 1f)) {
                                 return result;
                             }
-                            // Taken from the height MIUI just settled on rather
-                            // than from the measure spec: that is the height the
-                            // glyph is about to be drawn into, so the request and
-                            // the drawing cannot be computed from different
-                            // numbers, and no spec mode has to be interpreted.
-                            final int height = view.getMeasuredHeight();
-                            // The length has to be in force BEFORE the width is asked for: the
-                            // host is sized from the shape, so a measurement taken against
-                            // last frame's length would reserve the old width and then draw
-                            // a longer capsule inside it, clipped at the ends.
+                            // Start from this native pass every time. Only the part above
+                            // 100% changes measurement. Smaller sizes stay inside the box.
+                            final int height = Math.round(view.getMeasuredHeight() * growth);
+                            if (height <= 0) return result;
                             TrioGeometry.setCapsuleLength(a.capsuleLength);
-                            final int width = TrioGeometry.capHostWidthPx(height);
-                            // The two opening bands are added to the HEIGHT, after the width
-                            // has been asked for the bare capsule. Width decides the drawing
-                            // scale, so leaving it alone is what keeps the capsule the same
-                            // size; the band is purely extra room above and below it.
-                            final int tall = TrioGeometry.capHostHeightPx(height);
+                            final int width = a.capsule ? TrioGeometry.capHostWidthPx(height)
+                                    : Math.max(view.getMeasuredWidth(), height);
+                            final int tall = a.capsule ? TrioGeometry.capHostHeightPx(height) : height;
                             final Method setter = sSetMeasuredDimension;
                             if (width > 0 && tall > 0
                                     && (width != view.getMeasuredWidth()
@@ -1019,7 +1151,7 @@ final class TrioHooks {
                                 // restriction applies.
                                 Refl.invokeArgs(setter, view, new Object[] {
                                         Integer.valueOf(width), Integer.valueOf(tall) });
-                                if (debugLog() && !sLoggedCapsuleMeasure) {
+                                if (a.capsule && debugLog() && !sLoggedCapsuleMeasure) {
                                     sLoggedCapsuleMeasure = true;
                                     log(LOG_INFO, "capsule host widened to "
                                             + width + "x" + tall);
@@ -1029,7 +1161,7 @@ final class TrioHooks {
                             // A throw out of onMeasure takes the whole layout pass
                             // down, so a failure here leaves MIUI's own measurement
                             // standing instead of propagating.
-                            log(LOG_WARN, "capsule measure failed: " + t);
+                            log(LOG_WARN, "glyph measure failed: " + t);
                         }
                         return result;
                     }
@@ -1052,6 +1184,8 @@ final class TrioHooks {
         // the hook below.
         final Field storeRealStyle = Refl.field(meter, "mStoreRealStyle");
         sStoreRealStyleField = storeRealStyle;
+        sMeterLevelField = Refl.field(meter, "mLevel");
+        sMeterChargingField = Refl.field(meter, "mCharging");
         // Resolved through getDeclaredMethod rather than looked up by name on
         // every call: Refl.callByName uses getMethod, which cannot see a
         // non-public member, and the visibility of MIUI's private fields and
@@ -1095,11 +1229,8 @@ final class TrioHooks {
                             rememberMeter((View) self);
                         }
                         final TrioAppearance appearance = TrioConfig.appearance();
-                        // The stock bolt is ours to suppress exactly while the
-                        // glyph draws its own, which is one rule and lives in
-                        // one place now.
-                        final boolean glyphBolt = appearance.hidesNativeBolt();
-                        if (!appearance.glyph) {
+                        final TrioAppearance.Ownership owned = ownership(self);
+                        if (!appearance.glyph || nativeHeader(self)) {
                             // Nothing of ours is involved: pass the real style
                             // through and leave MIUI's own bolt alone.
                             //
@@ -1129,16 +1260,9 @@ final class TrioHooks {
                         // to choose between its icon-container and battery alpha
                         // animations, so restore the caller's value.
                         Refl.set(storeRealStyle, self, requested);
-                        if (appearance.handsBackPercentage() && Integer.valueOf(3).equals(requested)) {
-                            // Style 3 measures and lays out native percentage text.
-                            // Keep our normal battery host visible for the glyph.
-                            Refl.set(sBatteryStyleField, self, Integer.valueOf(3));
-                            showIfHidden(Refl.get(sBatteryIconViewField, self));
-                            hide(Refl.get(sHollowBatteryIconViewField, self));
-                            Refl.invoke(sUpdateChargeAndTextField, self);
-                        } else if (!glyphBolt) {
-                            handBackBolt(self);
-                        }
+                        applyOwnedMeterStyle(self, owned);
+                        Refl.invoke(sUpdateChargeAndTextField, self);
+                        refreshOwnership();
                         return result;
                     }
                 });
@@ -1147,26 +1271,19 @@ final class TrioHooks {
                 "hyperduo-charge-text", new XposedInterface.Hooker() {
                     @Override
                     public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                        final Object result = chain.proceed();
                         final Object self = chain.getThisObject();
-                        if (self instanceof View) {
-                            rememberMeter((View) self);
-                        }
+                        if (self instanceof View) rememberMeter((View) self);
                         final TrioAppearance appearance = TrioConfig.appearance();
-                        if (appearance.hidesNativeBolt()) {
-                            // The glyph draws the bolt, so MIUI's own copy of it
-                            // must not show up next to the ring.
-                            hide(Refl.get(sChargingViewField, self));
-                        }
-                        // Otherwise MIUI's own decision stands: handBackBolt and
-                        // the module's own hand-back leave the visibility to this
-                        // method, and re-hiding here would undo them.
-                        if (appearance.glyph && !appearance.handsBackPercentage()) {
-                            // The percentage container is only measured and shown
-                            // at battery style 3, which the module never asks for,
-                            // so it is ours to hide for as long as we are on.
-                            hide(Refl.get(sPercentContainerField, self));
-                        }
+                        final TrioAppearance.Ownership owned = ownership(self);
+                        // The firmware reads style BEFORE choosing visibility. Updating
+                        // it afterwards would leave a newly released bolt hidden until
+                        // another battery callback, or recurse into this method to fix it.
+                        if (nativeHeader(self)) return chain.proceed();
+                        if (appearance.glyph) applyOwnedMeterStyle(self, owned);
+                        final Object result = chain.proceed();
+                        if (owned.bolt) hide(Refl.get(sChargingViewField, self));
+                        if (owned.value) hide(Refl.get(sPercentContainerField, self));
+                        refreshOwnership();
                         return result;
                     }
                 });
@@ -1174,28 +1291,21 @@ final class TrioHooks {
     }
 
     /**
-     * Gives MIUI's own charging bolt back to the meter it belongs to, and undoes
-     * the view swap that asking for it performs.
+     * Selects the native children that remain beside the glyph, without invoking
+     * updateChargeAndText recursively. Its hook applies this before MIUI reads the
+     * style, then lets MIUI derive visibility from its own battery state.
      *
-     * <p>The bolt cannot be handed back by visibility alone. In the firmware's
-     * own {@code updateChargeAndText}, the charging view is only revealed while
-     * {@code mBatteryStyle} is 1 or 2 - both constants are tested there - so a
-     * field left at the module's forced 0 keeps MIUI's bolt hidden. The field
-     * write below is therefore what actually gives the bolt back.
-     *
-     * <p>That same value is what {@code onBatteryStyleChanged} keys its view swap
-     * on: at style 1 it hides {@code mBatteryIconView} - the view the trio glyph
-     * is painted on - and shows the hollow outline instead. The style hook avoids
-     * that by forcing its own {@code proceed(0)} and writing the field only after
-     * the call returns, but the two callbacks run in an order MIUI picks, so the
-     * host is re-asserted here as well, and again after every layout pass by
-     * {@link #keepHostFrame}. Neither point alone is enough.
+     * <p>Style 3 is the user's native percentage choice; do not replace it with the
+     * bolt-only style when both candidates were displaced. The firmware measures
+     * those two children in mutually exclusive styles, so that choice stays MIUI's.
+     * The normal icon must remain the host whichever native child is released.
      */
-    private static void handBackBolt(Object meter) {
-        Refl.set(sBatteryStyleField, meter, Integer.valueOf(BOLT_STYLE));
+    private static void applyOwnedMeterStyle(Object meter, TrioAppearance.Ownership owned) {
+        final int realStyle = Refl.getInt(sStoreRealStyleField, meter, 0);
+        final int style = !owned.value && realStyle == 3 ? 3 : owned.bolt ? 0 : BOLT_STYLE;
+        Refl.set(sBatteryStyleField, meter, Integer.valueOf(style));
         showIfHidden(Refl.get(sBatteryIconViewField, meter));
         hide(Refl.get(sHollowBatteryIconViewField, meter));
-        Refl.invoke(sUpdateChargeAndTextField, meter);
     }
 
     /**
@@ -1215,7 +1325,7 @@ final class TrioHooks {
      * touched, and only while the module is on.
      */
     private static void keepHostFrame(Object meter) {
-        if (!(meter instanceof View) || !TrioConfig.get().enabled
+        if (!(meter instanceof View) || nativeHeader(meter) || !TrioConfig.get().enabled
                 || !TrioConfig.appearance().glyph) {
             return;
         }
@@ -1243,8 +1353,15 @@ final class TrioHooks {
                 }
             }
             if (icon.getWidth() > 0 && icon.getHeight() > 0) {
-                HOST_FRAME.put(icon, new int[]{
+                final int[] previous = HOST_FRAME.put(icon, new int[]{
                         icon.getLeft(), icon.getTop(), icon.getWidth(), icon.getHeight()});
+                // The icon row can finish layout before MIUI widens the meter.
+                // Reposition the readout once the new width is final, without
+                // waiting for the next power reading or relaying out every frame.
+                if (previous != null && previous[2] != icon.getWidth()) {
+                    final View row = batteryContainerOf(icon);
+                    if (row instanceof ViewGroup) requestOutRingReserve((ViewGroup) row);
+                }
                 return;
             }
             final int[] good = HOST_FRAME.get(icon);
@@ -1262,6 +1379,13 @@ final class TrioHooks {
 
     /** Records a meter view so a later settings change can re-apply its style. */
     private static void rememberMeter(View meter) {
+        final View previous = sOwnershipMeter == null ? null : sOwnershipMeter.get();
+        // Prefer the status bar over its keyguard/QS copies. Battery callbacks
+        // arrive on the meter before the icon child, so ownership reads it directly.
+        if (previous == null || (previous != meter && isStatusBarContainer(meter)
+                && (!previous.isAttachedToWindow() || !isStatusBarContainer(previous)))) {
+            sOwnershipMeter = new WeakReference<>(meter);
+        }
         synchronized (METERS) {
             for (int i = 0; i < METERS.size(); i++) {
                 if (METERS.get(i).get() == meter) {
@@ -1289,7 +1413,7 @@ final class TrioHooks {
                     @Override
                     public Object intercept(XposedInterface.Chain chain) throws Throwable {
                         final Object result = chain.proceed();
-                        syncSlots(sStatusIconContainer);
+                        syncSlots(sStatusIconContainer.get());
                         return result;
                     }
                 });
@@ -1327,7 +1451,8 @@ final class TrioHooks {
                             // per-SIM reading is actually wanted: the glyph's
                             // second row, or the out-of-ring stacked reading.
                             final boolean simsMoved = (TrioConfig.get().dualSim
-                                    || TrioConfig.appearance().drawsAnySimRow())
+                                    || TrioConfig.appearance().drawsAnySimRow()
+                                    || TrioConfig.appearance().stackedOut() || TrioConfig.appearance().shadeNative)
                                     && TrioState.pollSimsNow();
                             if (beforeWifi != TrioState.sWifiLevel
                                     || beforeMobile != TrioState.sMobileLevel
@@ -1394,8 +1519,7 @@ final class TrioHooks {
                 "hyperduo-mobile-type-draw", new XposedInterface.Hooker() {
                     @Override
                     public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                        final TrioAppearance a = TrioConfig.appearance();
-                        if (a.glyph && a.ownsType()) {
+                        if (ownership().type) {
                             return null;
                         }
                         return chain.proceed();
@@ -1441,22 +1565,12 @@ final class TrioHooks {
                 "hyperduo-mobile-type-visible", new XposedInterface.Hooker() {
                     @Override
                     public Object intercept(XposedInterface.Chain chain) throws Throwable {
-                        final TrioAppearance a = TrioConfig.appearance();
-                        if (a.glyph && a.ownsType()) {
-                            final Object arg0 = chain.getArg(0);
-                            final Object arg1 = chain.getArg(1);
-                            if (arg0 instanceof View && isNativeTypeView((View) arg0)) {
-                                // Both directions are suppressed, not just the
-                                // show: a false request on a visible target
-                                // makes the animator clone it into a transient
-                                // disappearance view, which paints the type
-                                // even after the slot has been folded away.
-                                // Marking it INVISIBLE first still lets the
-                                // call proceed, so MIUI cleans up any clone
-                                // bookkeeping it already holds.
-                                if (!Boolean.TRUE.equals(arg1)) {
-                                    prepareNativeTypeHide((View) arg0);
-                                }
+                        final Object arg0 = chain.getArg(0);
+                        final Object arg1 = chain.getArg(1);
+                        if (arg0 instanceof View && isNativeTypeView((View) arg0)) {
+                            final boolean suppress = ownership().type;
+                            prepareNativeTypeRequest((View) arg0, Boolean.TRUE.equals(arg1), suppress);
+                            if (suppress) {
                                 return chain.proceed(new Object[]{arg0, Boolean.FALSE});
                             }
                         }
@@ -1466,18 +1580,24 @@ final class TrioHooks {
     }
 
     /**
-     * Drops a native type view to INVISIBLE before MIUI animates it away, so
-     * the disappearance clone starts from an invisible original. Recorded in
-     * the collapse book, which is what the module's own restore path reads -
-     * these are views this module hid.
+     * Keeps the binder's real visibility request while suppressing its artwork.
+     * A rejected show may start from GONE, so visibility alone cannot record it.
+     * Conversely, a later native hide cancels our restoration claim altogether.
      */
-    private static void prepareNativeTypeHide(View view) {
-        if (view.getVisibility() == View.VISIBLE && markCollapsed(view)) {
+    private static void prepareNativeTypeRequest(View view, boolean visible, boolean suppress) {
+        if (suppress && view.getVisibility() == View.VISIBLE) {
             try {
+                // The hide animator clones its source; make that source invisible
+                // before letting it proceed, including when a show was rewritten.
                 view.setVisibility(View.INVISIBLE);
             } catch (Throwable ignored) {
-                unmarkCollapsed(view);
+                // A failed animation guard must not change the native request.
             }
+        }
+        if (suppress && visible) {
+            markCollapsed(view);
+        } else {
+            unmarkCollapsed(view);
         }
     }
 
@@ -1604,6 +1724,9 @@ final class TrioHooks {
             });
             return;
         }
+        // Both transitions may happen while the glyph is not drawing, notably
+        // the island hiding it with a clock still owned by the previous frame.
+        refreshOwnership();
         refoldContainers();
         syncKeyguardRows();
         final List<TrioState> hosts;
@@ -1620,6 +1743,7 @@ final class TrioHooks {
                 public void run() {
                     foldHostContainer(v);
                     v.requestLayout();
+                    syncGlyphPlacement(v);
                     syncOutSignal(v);
                     // Between the two on purpose: the label chains through the
                     // performance readout, which chains through the reading, so
@@ -1967,12 +2091,13 @@ final class TrioHooks {
                 bar.post(new Runnable() {
                     @Override
                     public void run() {
+                        if (!bar.isAttachedToWindow()) return;
                         final View clock = findClock(bar, clockClass);
                         if (clock == null) {
                             return;
                         }
-                        if (sStatusClock != clock) {
-                            sStatusClock = clock;
+                        if (sStatusClock.get() != clock) {
+                            sStatusClock = new WeakReference<>(clock);
                             sClockHidden = false;
                         }
                         applyClockVisibility();
@@ -2016,7 +2141,7 @@ final class TrioHooks {
      * clock on its own schedule and every re-show has to be answered.
      */
     static void applyClockVisibility() {
-        final View clock = sStatusClock;
+        final View clock = sStatusClock.get();
         final Method setter = sClockSetter;
         if (clock == null || setter == null) {
             return;
@@ -2029,7 +2154,7 @@ final class TrioHooks {
         // would simply have no time. Handing the cell back to the system is the
         // fallback, and this is where it is decided because this is the only place that
         // both owns the clock view and can read the live readings.
-        final boolean hide = TrioConfig.appearance().hidesStatusClock();
+        final boolean hide = ownership().clock;
         if (hide == sClockHidden) {
             return;
         }
@@ -2244,7 +2369,7 @@ final class TrioHooks {
                     final Object result = chain.proceed();
                     final Object slot = chain.getArg(1);
                     if (result instanceof View && slot instanceof String
-                            && foldedSlots().contains(slot)) {
+                            && slotsForRow(result).contains(slot)) {
                         hideIcon((View) result);
                     }
                     return result;
@@ -2274,7 +2399,7 @@ final class TrioHooks {
                 @Override
                 public void run() {
                     // Ownership can change between addHolder and this posted work.
-                    if (!foldedSlots().contains(slotOf(icon))) return;
+                    if (!slotsForRow(icon).contains(slotOf(icon))) return;
                     if (icon.getVisibility() == View.VISIBLE) markCollapsed(icon);
                     try {
                         if (icon.getWidth() != 0 || icon.getHeight() != 0) {
@@ -2356,7 +2481,9 @@ final class TrioHooks {
                         final Object result = chain.proceed();
                         final Object self = chain.getThisObject();
                         if (self instanceof ViewGroup) {
-                            settle((ViewGroup) self);
+                            final ViewGroup row = (ViewGroup) self;
+                            settle(row);
+                            correctNativeRow(row);
                         }
                         return result;
                     }
@@ -2418,7 +2545,7 @@ final class TrioHooks {
         refreshOutSignal(container);
         refreshPerfLabel(container);
         refreshOutTypeLabel(container);
-        final List<String> wanted = foldedSlots();
+        final List<String> wanted = slotsForRow(container);
         final int count = container.getChildCount();
         boolean relayout = false;
         for (int i = 0; i < count; i++) {
@@ -2530,8 +2657,7 @@ final class TrioHooks {
      * layout per pass.
      */
     private static void suppressNativeTypeViews(ViewGroup container) {
-        final TrioAppearance a = TrioConfig.appearance();
-        final boolean suppress = a.glyph && a.ownsType();
+        final boolean suppress = ownership().type;
         final android.content.res.Resources res = resources();
         if (res == null) {
             return;
@@ -2683,7 +2809,7 @@ final class TrioHooks {
      * ancestor that only the status bar (and the keyguard sharing it) has.
      */
     private static boolean isStatusBarContainer(View container) {
-        if (container == sStatusIconContainer) {
+        if (container == sStatusIconContainer.get()) {
             return true;
         }
         for (ViewParent p = container.getParent(); p != null;
@@ -2718,7 +2844,7 @@ final class TrioHooks {
             return;
         }
         final List<?> slots = (List<?>) value;
-        final List<String> wanted = foldedSlots();
+        final List<String> wanted = slotsForRow(container);
         for (int i = 0; i < wanted.size(); i++) {
             if (!slots.contains(wanted.get(i))) {
                 syncSlots(container);
@@ -2736,10 +2862,78 @@ final class TrioHooks {
 
     /**
      * Reads {@code ModernStatusBarView.getSlot()} (or the displayable one).
+     *
+     * <p>The method is resolved once per concrete view class and kept, rather
+     * than looked up by name on every call. This runs once per child on the
+     * icon container's layout path - sixteen to thirty children, on every
+     * layout pass of a shade pull - and {@code getClass().getMethod()}
+     * re-walks the class hierarchy and re-does the accessibility check each
+     * time. The slot name is a property of the class, so the Method is too.
+     *
+     * <p>A class with no such method is remembered as a miss, so a container
+     * full of plain {@code StatusBarIconView}s does not pay for the failed
+     * lookup on every pass either. The cache is keyed on the class, which the
+     * class loader keeps alive for the life of the process.
      */
     private static String slotOf(View child) {
-        final Object slot = Refl.callByName(child, "getSlot");
+        if (child == null) {
+            return null;
+        }
+        final Class<?> cls = child.getClass();
+        Method getter = SLOT_GETTERS.get(cls);
+        if (getter == null) {
+            Method found = null;
+            try {
+                found = cls.getMethod("getSlot");
+                found.setAccessible(true);
+            } catch (Throwable ignored) {
+                // Not a slotted view: the miss is recorded below so it is not
+                // paid for again on the next pass.
+            }
+            if (found == null) {
+                final Method miss = NO_SLOT_METHOD;
+                if (miss == null) {
+                    // No placeholder available: answer without memoising rather
+                    // than putting a null into the map, which it rejects.
+                    return null;
+                }
+                found = miss;
+            }
+            final Method previous = SLOT_GETTERS.putIfAbsent(cls, found);
+            getter = (previous != null) ? previous : found;
+        }
+        if (getter == NO_SLOT_METHOD) {
+            return null;
+        }
+        final Object slot = Refl.invoke(getter, child);
         return (slot instanceof String) ? (String) slot : null;
+    }
+
+    /**
+     * {@code getSlot()} per concrete view class, with {@link #NO_SLOT_METHOD}
+     * recorded for the classes that have none. See {@link #slotOf}.
+     */
+    private static final Map<Class<?>, Method> SLOT_GETTERS =
+            new java.util.concurrent.ConcurrentHashMap<Class<?>, Method>();
+
+    /** ConcurrentHashMap has no null values; this stands in for "no such method". */
+    private static final Method NO_SLOT_METHOD = sentinelMethod();
+
+    /** Resolves the placeholder used for a class without {@code getSlot()}. */
+    private static Method sentinelMethod() {
+        try {
+            final Method m = TrioHooks.class.getDeclaredMethod("noSlotMethod");
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable t) {
+            // Cannot happen: the method is declared right here. A null
+            // placeholder would only mean the miss is not memoised.
+            return null;
+        }
+    }
+
+    /** Placeholder target for {@link #NO_SLOT_METHOD}. */
+    private static void noSlotMethod() {
     }
 
     /**
@@ -2988,6 +3182,7 @@ final class TrioHooks {
                 @Override
                 public void run() {
                     foldHostContainer(host);
+                    syncGlyphPlacement(host);
                     // The reading is mounted and measured before the label, since
                     // the label stands outside it whenever it is present; the
                     // performance readout sits between the two for the same
@@ -3044,7 +3239,83 @@ final class TrioHooks {
         }
     }
 
+    // Move the whole meter so MIUI's own bolt stays attached. Capture the
+    // baseline only while we have an offset to apply.
+    private static final Map<View, MeterOffset> OFFSETS = new WeakHashMap<>();
+
+    private static final class MeterOffset implements ViewTreeObserver.OnPreDrawListener {
+        final WeakReference<View> meter;
+        final WeakReference<ViewTreeObserver> observer;
+        final float x, y;
+        float dx, dy;
+
+        MeterOffset(View target) {
+            meter = new WeakReference<>(target);
+            x = target.getTranslationX();
+            y = target.getTranslationY();
+            final ViewTreeObserver tree = target.getViewTreeObserver();
+            observer = new WeakReference<>(tree);
+            tree.addOnPreDrawListener(this);
+        }
+
+        void apply(float dx, float dy) {
+            this.dx = dx;
+            this.dy = dy;
+            final View target = meter.get();
+            if (target != null) {
+                target.setTranslationX(x + dx);
+                target.setTranslationY(y + dy);
+            }
+        }
+
+        // A change of meter width makes MIUI reset its horizontal translation
+        // after layout. Restore the requested offset before that frame is drawn.
+        @Override public boolean onPreDraw() {
+            final View target = meter.get();
+            if (target == null || !target.isAttachedToWindow()) {
+                release();
+            } else if (target.getTranslationX() != x + dx || target.getTranslationY() != y + dy) {
+                apply(dx, dy);
+                final ViewParent parent = target.getParent();
+                if (parent instanceof ViewGroup) layoutOutRingStrip((ViewGroup) parent, target);
+            }
+            return true;
+        }
+
+        void release() {
+            final ViewTreeObserver tree = observer.get();
+            if (tree != null && tree.isAlive()) tree.removeOnPreDrawListener(this);
+            apply(0f, 0f);
+        }
+    }
+
+    private static void resetGlyphPlacement(View host) {
+        final MeterOffset old = OFFSETS.remove(host);
+        if (old != null) old.release();
+    }
+
+    private static void syncGlyphPlacement(View host) {
+        final TrioAppearance a = TrioConfig.appearance();
+        final View container = batteryContainerOf(host);
+        final View meter = container == null ? null : meterIn(host, container);
+        if (!a.glyph || nativeHeader(host) || islandHideBattery() || meter == null || (a.glyphDx == 0 && a.glyphDy == 0)) {
+            resetGlyphPlacement(host);
+        } else {
+            MeterOffset saved = OFFSETS.get(host);
+            if (saved == null || saved.meter.get() != meter) {
+                resetGlyphPlacement(host);
+                saved = new MeterOffset(meter);
+                OFFSETS.put(host, saved);
+            }
+            final float unit = host.getResources().getDisplayMetrics().density / 2f;
+            // Use whole display pixels so the cached text layer stays sharp.
+            saved.apply(Math.round(unit * a.glyphDx), Math.round(unit * a.glyphDy));
+        }
+        if (container instanceof ViewGroup) reserveOutRingStrip((ViewGroup) container);
+    }
+
     private static void unregisterHost(View host) {
+        resetGlyphPlacement(host);
         synchronized (HOSTS) {
             for (int i = HOSTS.size() - 1; i >= 0; i--) {
                 if (HOSTS.get(i).host == host) {
@@ -3056,11 +3327,12 @@ final class TrioHooks {
 
     /** Repaints every trio host. Signal updates arrive off the UI thread. */
     static void invalidateHosts() {
+        refreshOwnership();
         // The bar itself is asked to lay out again as well: the host can have
         // left the tree since the last pass, and MIUI re-derives the width it
         // gives the row, so the readings have to be measured against the new
         // one rather than the one they were placed in.
-        final View bar = sStatusBarView;
+        final View bar = sStatusBarView.get();
         if (bar != null) {
             bar.post(new Runnable() {
                 @Override
@@ -3125,7 +3397,7 @@ final class TrioHooks {
         if (container == null) {
             return;
         }
-        final List<String> wanted = foldedSlots();
+        final List<String> wanted = slotsForRow(container);
         final Field f = sIgnoredSlotsField;
         final Object value = (f == null) ? null : Refl.get(f, container);
         if (!(value instanceof List)) {
@@ -3270,7 +3542,7 @@ final class TrioHooks {
         }
         final ViewGroup container = (ViewGroup) owner;
         final TrioAppearance a = TrioConfig.appearance();
-        final boolean wanted = a.glyph && a.typeOutOfRing;
+        final boolean wanted = a.glyph && a.typeOutOfRing && !rowAppearance(host).combinedSignal();
         OutTypeLabel label = findOutTypeLabel(container);
         if (!wanted) {
             removeOutTypeLabel(container);
@@ -3340,9 +3612,7 @@ final class TrioHooks {
         // those over to the posted path and only ever reposition from here.
         final String text = typeText();
         if (text.length() == 0) {
-            // The mode change and every type update already arrive through a
-            // posted sync, so the label is parked at GONE before this can see an
-            // empty type. Nothing to do, and nothing to lay out.
+            if (label.getVisibility() == View.VISIBLE) requestOutTypeSync(container);
             return;
         }
         if (label.getVisibility() != View.VISIBLE
@@ -3453,7 +3723,7 @@ final class TrioHooks {
      * is Out of ring, a host is registered and that host has been measured.
      */
     private static void requestOutTypeSync(final ViewGroup container) {
-        if (!TrioConfig.appearance().typeOutOfRing) {
+        if (!TrioConfig.appearance().typeOutOfRing || TrioConfig.appearance().combinedSignal()) {
             return;
         }
         final View host = hostIn(container);
@@ -3472,8 +3742,7 @@ final class TrioHooks {
 
     /** The type string to show, normalised to empty when there is none. */
     private static String typeText() {
-        final String text = TrioState.sMobileType;
-        return text == null ? "" : text;
+        return TrioConfig.appearance().visibleType(TrioState.sMobileType, TrioState.sWifiPresent);
     }
 
     /** The label already mounted on {@code container}, or null. */
@@ -3752,7 +4021,7 @@ final class TrioHooks {
         }
         final ViewGroup container = (ViewGroup) owner;
         final TrioAppearance a = TrioConfig.appearance();
-        final boolean wanted = a.glyph && a.perfAnywhere();
+        final boolean wanted = a.glyph && rowAppearance(host).perfAnywhere();
         PerfLabel perf = findPerfLabel(container);
         if (!wanted) {
             removePerfLabel(container);
@@ -3810,7 +4079,7 @@ final class TrioHooks {
         if (TrioRenderer.inkScale(host.getWidth(), host.getHeight()) <= 0f) {
             return;
         }
-        final String text = perfText(TrioConfig.appearance());
+        final String text = perfText(rowAppearance(host));
         if (text.length() == 0) {
             // Every switch change and every reading change arrives through a
             // posted sync, so the view is parked at GONE before this can see an
@@ -3881,7 +4150,7 @@ final class TrioHooks {
      * measured.
      */
     private static void requestPerfSync(final ViewGroup container) {
-        if (!TrioConfig.appearance().perfAnywhere()) {
+        if (!rowAppearance(container).perfAnywhere()) {
             return;
         }
         final View host = hostIn(container);
@@ -4035,7 +4304,7 @@ final class TrioHooks {
         }
         final float inkH = a.rect ? TrioGeometry.RECT_INK_H
                 : (a.capsule ? TrioGeometry.CAP_INK_H : TrioGeometry.INK_H);
-        final float icon = inkH * fit * a.glyphFit();
+        final float icon = inkH * fit * Math.min(1f, a.glyphFit());
         final float lineHeight = perfLineHeight(base, a.perfTypeWeight());
         if (lineHeight <= 0f) {
             return base * factor;
@@ -4240,7 +4509,7 @@ final class TrioHooks {
             // last call to refresh().
             state.refresh();
         }
-        final String text = perfText(a);
+        final String text = perfText(rowAppearance(host));
         if (text.length() == 0) {
             // Hidden rather than removed, and the strip handed back: with the
             // reading gone there is nothing to reserve for, and holding the
@@ -4429,8 +4698,8 @@ final class TrioHooks {
         final int[] order = slotOrder(a);
         final int[] drop = new int[Prefs.OUT_PRIORITY.length];
         int n = 0;
-        // The solver drops the LAST entry of the list first, so the array is filled from the
-        // back: index 0 here must be the most important, which is how OUT_PRIORITY reads.
+        // OUT_PRIORITY starts with the most important item. The solver consumes
+        // the least important index first, so reverse the order here.
         for (int i = 0; i < Prefs.OUT_PRIORITY.length; i++) {
             final int at = Prefs.outOrderIndex(order, Prefs.OUT_PRIORITY[i]);
             if (at >= 0 && at < order.length) {
@@ -4470,11 +4739,8 @@ final class TrioHooks {
             // two pieces swapped places.
             gaps[i] = outGapFor(order[i], container, inward);
         }
-        // The outward gap belongs to the piece actually furthest out, whichever that is.
-        final int outermost = order.length == 0 ? Prefs.OUT_SLOT_TYPE
-                : order[order.length - 1];
-        final int outward = widths[views.length - 1] > 0 && outermost == Prefs.OUT_SLOT_TYPE
-                ? (rtl ? margins[1] : margins[0]) : 0;
+        final int typeIndex = Prefs.outOrderIndex(order, Prefs.OUT_SLOT_TYPE);
+        final int outward = rtl ? margins[1] : margins[0];
         final int[] saved = icons != null ? OUT_PAD_SAVED.get(icons) : null;
         // Current padding already includes our reserve; deduct only the original.
         final int baseLeft = saved != null ? saved[0] : (icons != null ? icons.getPaddingLeft() : 0);
@@ -4484,7 +4750,31 @@ final class TrioHooks {
         return OutRingLayout.solve(icons != null ? icons.getWidth() : 0,
                 rtl ? baseRight : baseLeft, rtl ? baseLeft : baseRight,
                 islandBoundaryPx(icons), height, widths, heights, gaps, outward,
-                outRingDropOrder(appearance));
+                outRingDropOrder(appearance), typeIndex,
+                stripInset(container, appearance, order, widths, rtl));
+    }
+
+    /** Offset the anchor and charge the native row for exactly the painted span. */
+    private static float stripInset(ViewGroup row, TrioAppearance a, int[] order, int[] widths,
+                                    boolean rtl) {
+        if (!a.glyph || islandHideBattery()) return 0f;
+        final View host = hostIn(row);
+        if (host == null) return 0f;
+        final View meter = meterIn(host, row);
+        // MIUI animates from the old meter position after a width change.
+        // Sampling that transient translation pins the readout inside the new
+        // capsule until the next power update. Only follow a configured offset,
+        // whose final translation is maintained by MeterOffset before draw.
+        final float dx = meter == null || a.glyphDx == 0 ? 0f : meter.getTranslationX();
+        final float width = host.getWidth();
+        final float ink = (a.capsule ? width : Math.min(width, host.getHeight()))
+                * Math.min(1f, a.glyphFit());
+        int first = 0;
+        while (first < widths.length && widths[first] == 0) first++;
+        // The stock 28dp battery box leaves unused space beside a round glyph.
+        // Place an adjacent readout against its ink, not the box (#69).
+        final boolean reading = first < order.length && order[first] == Prefs.OUT_SLOT_READOUTS;
+        return (rtl ? dx : -dx) + (reading ? (ink - width) / 2f : 0f);
     }
 
     /** The gap one {@code OUT_SLOT_*} keeps towards its inner neighbour, in pixels. */
@@ -4495,9 +4785,8 @@ final class TrioHooks {
         if (slot == Prefs.OUT_SLOT_TYPE) {
             return labelInward;
         }
-        // The performance readout is text like the label and shares its inward margin; it
-        // has never had a margin setting of its own.
-        return labelInward;
+        return Math.round(TrioConfig.appearance().perfMargin
+                * container.getResources().getDisplayMetrics().density);
     }
 
     private static final Map<View, Boolean> OUT_RESERVE_PENDING =
@@ -4569,7 +4858,7 @@ final class TrioHooks {
             final int frameLeft = (int) Math.floor(left);
             final float centreY = Math.max(container.getPaddingTop() + h * scale / 2f,
                     Math.min(container.getHeight() - container.getPaddingBottom() - h * scale / 2f,
-                            centre.getTop() + centre.getHeight() / 2f));
+                            centre.getTop() + centre.getHeight() / 2f + centre.getTranslationY()));
             final int top = Math.round(centreY - h / 2f);
             child.layout(frameLeft, top, frameLeft + w, top + h);
             // Fractional placement only. Island width is an exclusion boundary,
@@ -4586,21 +4875,7 @@ final class TrioHooks {
         return rtl ? margins[0] : margins[1];
     }
 
-    /**
-     * The two gaps the out-of-ring label keeps, in pixels, in the label's own
-     * reading order: {@code [0]} is the side the label reads <em>from</em> and
-     * {@code [1]} the side it reads <em>to</em>.
-     *
-     * <p>Not named left/right on purpose. The two settings are physical sides of
-     * the label ({@code out_type_margin_left}/{@code _right}), but which physical
-     * side a run leads with flips under RTL, so keeping the reading-order pair
-     * here and letting each caller pick the physical one is what stops the RTL
-     * branch from silently swapping the two.
-     *
-     * <p>The dp鈫抪x conversion follows {@link TrioRenderer#outSignalHeight}: the
-     * display's density, never the status bar row's height, which MIUI changes
-     * when the control centre is pulled down.
-     */
+    /** Physical left and right margins. The strip maps them to inward/outward once. */
     private static int[] outLabelMargins(View container) {
         final float density = container.getResources().getDisplayMetrics().density;
         final TrioAppearance a = TrioConfig.appearance();
@@ -4717,6 +4992,7 @@ final class TrioHooks {
         if (icons == null) {
             return;
         }
+        if (icons instanceof ViewGroup) NativeRowGuard.release((ViewGroup) icons);
         final int[] saved = OUT_PAD_SAVED.remove(icons);
         if (saved == null) {
             return;
@@ -4766,8 +5042,8 @@ final class TrioHooks {
             // to be asked for, and it is asked for by recolourOutRing().
             final TrioState state = stateFor(source);
             final int fg = (state != null) ? state.foreground() : 0xFFFFFFFF;
-            TrioRenderer.drawOutSignal(canvas, getWidth(), getHeight(), bars, dots, fg,
-                    TrioConfig.appearance());
+            TrioRenderer.drawSignalColumn(canvas, getWidth(), getHeight(), bars, dots, fg, typeText(),
+                    rowAppearance(source));
         }
     }
 
@@ -4789,7 +5065,7 @@ final class TrioHooks {
         // Two ways in: the user asked for the reading, or the island took the
         // glyph away while the user still wants the signal drawn in-ring - the
         // reading is then the only place left for it.
-        final boolean wanted = outSignalWanted();
+        final boolean wanted = nativeHeader(host) || outSignalWanted();
         final OutSignalView view = findOutSignal(container);
         if (!wanted) {
             removeOutSignal(container);
@@ -4851,7 +5127,7 @@ final class TrioHooks {
         // the size slider moving - is a re-measure, so it goes back through the
         // posted path.
         if (view.bars != reading[0] || view.dots != reading[1]
-                || view.getMeasuredHeight() != outSignalHeight(host)) {
+                || view.getMeasuredHeight() != signalColumnHeight(host)) {
             requestOutSignalSync(container);
             return;
         }
@@ -4873,7 +5149,7 @@ final class TrioHooks {
         // pass can never queue a sync the posted path would immediately undo -
         // which matters under the island, where the reading is wanted with the
         // stacked switch off as long as the user keeps the signal on.
-        if (!outSignalWanted()) {
+        if (!nativeHeader(container) && !outSignalWanted()) {
             return;
         }
         final View host = hostIn(container);
@@ -4900,7 +5176,8 @@ final class TrioHooks {
     private static void outSignalReading(TrioState state, int[] out) {
         final int[] slots = (state != null) ? state.slotLevels : null;
         final int mobile = (state != null) ? state.mobileLevel : -1;
-        TrioRenderer.outSignalLevels(TrioConfig.appearance().dataSimOnly, mobile, slots,
+        TrioRenderer.outSignalLevels(state == null ? TrioConfig.appearance().dataSimOnly
+                : rowAppearance(state.host).dataSimOnly, mobile, slots,
                 TrioState.sDataSlot, out);
     }
 
@@ -4969,11 +5246,11 @@ final class TrioHooks {
         if (reading[0] < 0) {
             reading[0] = 0;
         }
-        final int height = outSignalHeight(host);
+        final int height = signalColumnHeight(host);
         if (height <= 0) {
             return;
         }
-        final int width = TrioRenderer.outSignalWidth(height);
+        final int width = TrioRenderer.outSignalWidth(outSignalHeight(host));
         if (width <= 0) {
             return;
         }
@@ -5017,6 +5294,10 @@ final class TrioHooks {
      * height at rest and at the full {@code statusBars} inset once the control
      * centre is pulled down, so a size derived from the row grew with the shade.
      */
+    private static int signalColumnHeight(View host) {
+        return TrioRenderer.signalColumnHeight(outSignalHeight(host), typeText(), rowAppearance(host));
+    }
+
     private static int outSignalHeight(View host) {
         final float density = host.getResources().getDisplayMetrics().density;
         return TrioRenderer.outSignalHeight(TrioConfig.appearance().outSignalSize, density);
@@ -5071,6 +5352,10 @@ final class TrioHooks {
      */
     private static void reserveOutRingStrip(ViewGroup container) {
         final View icons = iconContainerIn(container);
+        if (!TrioConfig.appearance().glyph) {
+            releaseOutTypeSpace(container);
+            return;
+        }
         final OutRingLayout.Plan plan = outRingPlan(container, icons);
         // Before the first layout request the desired width, so the native row
         // can measure it. Subsequent passes reserve the actual scaled span.
@@ -5081,6 +5366,18 @@ final class TrioHooks {
         } else {
             reserveOutTypeSpace(container, total);
         }
+    }
+
+    /** Some MIUI rows still lay out native icons all the way to the padded end (#4). */
+    private static void correctNativeRow(ViewGroup icons) {
+        final int[] base = OUT_PAD_SAVED.get(icons);
+        if (base == null || !TrioConfig.appearance().glyph) {
+            NativeRowGuard.release(icons);
+            return;
+        }
+        final boolean rtl = icons.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL;
+        NativeRowGuard.fit(icons, Math.max(islandBoundaryPx(icons), rtl ? base[1] : base[0]),
+                rtl ? icons.getPaddingLeft() : icons.getPaddingRight());
     }
 
     /**
@@ -5127,7 +5424,7 @@ final class TrioHooks {
 
     /** Resources handle for resolving signal icon entry names. */
     private static android.content.res.Resources resources() {
-        final Object container = sStatusIconContainer;
+        final Object container = sStatusIconContainer.get();
         if (container instanceof View) {
             try {
                 return ((View) container).getResources();

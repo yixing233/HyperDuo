@@ -15,8 +15,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
-import android.os.Build;
 import android.os.Bundle;
+
+import androidx.core.content.ContextCompat;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -161,9 +162,46 @@ public final class TrioConfig {
      * <p>Convenience for the hook side, which reads it far more often than it
      * reads a raw setting: {@code TrioAppearance.of(get())} at every call site
      * was noisy enough that the rules started being re-derived by hand again.
+     *
+     * <p>Resolved once per published snapshot rather than once per ask, because
+     * this is read from the glyph's draw path and the icon container's layout
+     * path - both of which run for every frame of a notification-shade pull.
+     * Constructing one copies {@code ringZones} (four arrays, one per zone) and
+     * {@code outOrder}, so per-call construction meant a handful of array
+     * allocations on every frame of the one animation the bar cannot afford
+     * them in. {@link TrioAppearance} is immutable - every field is final and
+     * the arrays it holds are private copies - so one instance per snapshot is
+     * safe to hand to every reader.
+     *
+     * <p>Keyed on identity, not {@code equals}: {@link TrioSettings} is
+     * republished as a fresh object on every change, and two distinct snapshots
+     * that happen to compare equal can still be replaced independently.
      */
     static TrioAppearance appearance() {
-        return TrioAppearance.of(sSnapshot);
+        return appearance(false);
+    }
+
+    static TrioAppearance appearance(boolean header) {
+        final TrioSettings snapshot = sSnapshot;
+        final AppearanceCache cached = sAppearance;
+        if (cached != null && cached.source == snapshot) {
+            return header ? cached.header : cached.appearance;
+        }
+        final AppearanceCache resolved = new AppearanceCache(snapshot);
+        sAppearance = resolved;
+        return header ? resolved.header : resolved.appearance;
+    }
+
+    // Publish both together: a Binder callback can race the next status bar draw.
+    private static volatile AppearanceCache sAppearance;
+    private static final class AppearanceCache {
+        final TrioSettings source;
+        final TrioAppearance appearance, header;
+        AppearanceCache(TrioSettings source) {
+            this.source = source;
+            appearance = TrioAppearance.of(source);
+            header = appearance.forControlCenter(source);
+        }
     }
 
     static boolean debugLog() {
@@ -203,9 +241,9 @@ public final class TrioConfig {
         // tears down and rebuilds (status bar, keyguard, a re-inflated bar), and a
         // receiver registered on one of those dies with it. The application context
         // lives as long as the process, which is what the one-shot registration
-        // below assumes; fall back to what we were handed if it is unavailable.
-        final Context app = context.getApplicationContext();
-        final Context target = (app != null) ? app : context;
+        // below assumes. Retry at the next hook if the app is still starting.
+        final Context target = context.getApplicationContext();
+        if (target == null) return;
         sReceiverInstalled = true;
         try {
             final BroadcastReceiver receiver = new BroadcastReceiver() {
@@ -215,16 +253,9 @@ public final class TrioConfig {
                 }
             };
             final IntentFilter filter = new IntentFilter(Prefs.ACTION_RELOAD);
-            if (Build.VERSION.SDK_INT >= 33) {
-                // The sender is a different app, so the receiver has to be
-                // exported. That does mean any app can forge this intent; the
-                // worst it can do is change how this user's own status bar is
-                // drawn, which is the same thing the settings app is allowed to
-                // do, so no further guard is warranted here.
-                target.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED);
-            } else {
-                target.registerReceiver(receiver, filter);
-            }
+            // The manager and SystemUI have different UIDs. Keep cross-app delivery
+            // explicit while AndroidX selects the overload supported by this OS.
+            ContextCompat.registerReceiver(target, receiver, filter, ContextCompat.RECEIVER_EXPORTED);
             TrioHooks.log(TrioHooks.LOG_INFO, "reload receiver registered");
         } catch (Throwable t) {
             sReceiverInstalled = false;

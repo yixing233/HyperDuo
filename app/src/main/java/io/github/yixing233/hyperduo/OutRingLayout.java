@@ -15,7 +15,7 @@ final class OutRingLayout {
     private OutRingLayout() { }
 
     static final class Plan {
-        /** Scale applied to the surviving views. 1 unless even the highest priority overflows. */
+        /** Uniform fit for the surviving views, including the row height constraint. */
         final float scale;
         /** Start-side coordinate of each surviving view, in row pixels from the logical start. */
         final float[] near;
@@ -28,13 +28,13 @@ final class OutRingLayout {
         /** Which slots were dropped, so callers can tell "nothing there" from "no room". */
         final boolean[] dropped;
 
-        Plan(float scale, float[] near, int[] widths, int total, boolean[] dropped) {
+        Plan(float scale, float[] near, int[] widths, int total, boolean[] dropped, float inset) {
             this.scale = scale;
             this.near = near;
             this.widths = widths;
             this.total = total;
             this.dropped = dropped;
-            this.reserve = (int) Math.ceil(total * scale);
+            this.reserve = Math.max(0, (int) Math.ceil(total * scale + inset));
         }
     }
 
@@ -43,11 +43,8 @@ final class OutRingLayout {
      *
      * <p>The island value is a start-side exclusion boundary, never a translation.
      *
-     * <p><b>When the strip does not fit, items are dropped, not shrunk.</b> An earlier
-     * version scaled all three together, which kept them on screen but made the readings
-     * illegible the moment a wide notification island appeared - the font is a fixed dp
-     * size, so scaling it is the one thing that cannot be absorbed. Dropping keeps every
-     * surviving view at its designed size and only costs the least important slot.
+     * <p>Fit the row height first. Only horizontal pressure can cost the lowest
+     * priority slot. Recalculate the remaining strip before reserving its width.
      *
      * <p><b>Array order is POSITION, and the sacrifice order is passed separately.</b> Those
      * were one thing while the strip had a fixed arrangement: index 0 was both nearest the
@@ -57,8 +54,8 @@ final class OutRingLayout {
      * priority answer: the indices to give up, least important first. The four-argument-list
      * overload passes null and keeps the old behaviour exactly.
      *
-     * <p>When even the highest priority slot cannot fit, it is scaled as a last resort:
-     * showing it small beats showing nothing.
+     * <p>After one drop, scale the remaining items together. A single item always fits
+     * by scaling as long as the row has space.
      */
     static Plan solve(int rowWidth, int paddingStart, int paddingEnd,
                       int islandBoundary, int availableHeight,
@@ -79,10 +76,28 @@ final class OutRingLayout {
                       int islandBoundary, int availableHeight,
                       int[] widths, int[] heights, int[] gaps, int outwardGap,
                       int[] dropOrder) {
+        return solve(rowWidth, paddingStart, paddingEnd, islandBoundary, availableHeight,
+                widths, heights, gaps, outwardGap, dropOrder, widths.length - 1);
+    }
+
+    /** The outer margin travels with its slot, even between two other views (#59). */
+    static Plan solve(int rowWidth, int paddingStart, int paddingEnd,
+                      int islandBoundary, int availableHeight,
+                      int[] widths, int[] heights, int[] gaps, int outwardGap,
+                      int[] dropOrder, int outwardSlot) {
+        return solve(rowWidth, paddingStart, paddingEnd, islandBoundary, availableHeight,
+                widths, heights, gaps, outwardGap, dropOrder, outwardSlot, 0f);
+    }
+
+    /** The anchor's physical displacement is independent of the strip's fit. */
+    static Plan solve(int rowWidth, int paddingStart, int paddingEnd,
+                      int islandBoundary, int availableHeight,
+                      int[] widths, int[] heights, int[] gaps, int outwardGap,
+                      int[] dropOrder, int outwardSlot, float inset) {
         if (widths.length != heights.length || widths.length != gaps.length) {
             throw new IllegalArgumentException("strip metrics have different lengths");
         }
-        final float end = Math.max(0, rowWidth - Math.max(0, paddingEnd));
+        final float end = Math.max(0, rowWidth - Math.max(0, paddingEnd) - inset);
         final float floor = Math.max(Math.max(0, paddingStart), islandBoundary);
         final float room = Math.max(0, end - floor);
         final float height = Math.max(0, availableHeight);
@@ -90,39 +105,35 @@ final class OutRingLayout {
         final boolean[] dropped = new boolean[widths.length];
         // Only slots that have something to draw can be dropped; an empty slot is not a
         // victim, it simply contributes nothing.
+        int count = 0;
         for (int i = 0; i < widths.length; i++) {
             dropped[i] = widths[i] <= 0;
+            if (!dropped[i]) count++;
         }
 
         int total;
-        int tallest;
-        while (true) {
-            total = Math.max(0, outwardGap);
-            tallest = 0;
+        float scale;
+        for (int pass = 0; ; pass++) {
+            total = 0;
+            int tallest = 0;
             for (int i = 0; i < widths.length; i++) {
                 if (!dropped[i]) {
                     total += widths[i] + Math.max(0, gaps[i]);
+                    if (i == outwardSlot) total += Math.max(0, outwardGap);
                     tallest = Math.max(tallest, heights[i]);
                 }
             }
-            // Height is a separate axis and cannot be fixed by dropping a sibling: all three
-            // views are about one row tall, so dropping one would not make the rest shorter.
-            final boolean fitsWidth = total <= room;
-            final boolean fitsHeight = tallest <= height;
-            if ((fitsWidth && fitsHeight) || dropLowest(dropped, dropOrder)) {
+            // #65: Android's measured line height can exceed the status bar at
+            // 14dp. Dropping the label would leave no 5G reading at all.
+            scale = tallest > 0 ? Math.min(1f, height / tallest) : 1f;
+            if (pass > 0 || count <= 1 || total * scale <= room || !dropLowest(dropped, dropOrder)) {
                 break;
             }
         }
 
-        // Last resort: the only surviving slot is wider or taller than the row allows.
-        float scale = 1f;
         if (total > 0) {
             scale = Math.min(scale, room / total);
         }
-        if (tallest > 0) {
-            scale = Math.min(scale, height / tallest);
-        }
-        scale = Math.max(0f, Math.min(1f, scale));
 
         final int[] layoutWidths = new int[widths.length];
         final float[] near = new float[widths.length];
@@ -135,9 +146,10 @@ final class OutRingLayout {
                 cursor -= Math.max(0, gaps[i]) * scale;
                 near[i] = cursor;
                 cursor -= layoutWidths[i] * scale;
+                if (i == outwardSlot) cursor -= Math.max(0, outwardGap) * scale;
             }
         }
-        return new Plan(scale, near, layoutWidths, total, dropped);
+        return new Plan(scale, near, layoutWidths, total, dropped, inset);
     }
 
     /**

@@ -1,4 +1,4 @@
-param([string]$SourceDirectory)
+param([string]$SourceDirectory, [switch]$LogicOnly)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 if (!$SourceDirectory) { $SourceDirectory = Join-Path $root 'app/src/main/java/io/github/yixing233/hyperduo' }
@@ -12,5 +12,7 @@ $sources += @('Prefs.java','TrioSettings.java','TrioAppearance.java','TrioGeomet
 $sources += Join-Path $PSScriptRoot 'RingSlotsTest.java'
 & $javac -nowarn -encoding UTF-8 -d $classes $sources
 if ($LASTEXITCODE) { throw 'Free-ring test compilation failed' }
-& $java -Xmx512m -cp $classes io.github.yixing233.hyperduo.RingSlotsTest
+$testArgs = @()
+if ($LogicOnly) { $testArgs += '--logic-only' }
+& $java -Xmx512m -cp $classes io.github.yixing233.hyperduo.RingSlotsTest @testArgs
 if ($LASTEXITCODE) { throw 'Free-ring tests failed' }

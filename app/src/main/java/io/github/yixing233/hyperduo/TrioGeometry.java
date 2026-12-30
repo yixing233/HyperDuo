@@ -352,34 +352,11 @@ final class TrioGeometry {
      * a cut line moves would shift drawings that nobody asked to move. The cuts
      * divide the <em>hot zones</em>; these say where a piece is painted.
      *
-     * <p>Text is the one piece that is also bounded by the third it sits in (a
-     * reading has to fit the band it belongs to), which is why
-     * {@link #zoneTextRoomH} measures around these centres rather than around the
-     * cuts' middles - a mismatch there would fit the type to a band it is not drawn
-     * in.
+     * <p>Text uses the band centres returned by {@link #zoneTextCy}.
      */
     static final float[] ZONE_CY = { 19f, 64f, 104f };
 
-    /**
-     * The vertical room a placed text piece may use in zone {@code z}, in design
-     * units.
-     *
-     * <p>Two different rules, by design:
-     *
-     * <ul>
-     *   <li><b>Top and bottom</b> are limited by the <em>signal-dot box</em> - the
-     *       28 and 20 units the level dots were designed into. Those two slots exist
-     *       to hold a row of dots on the ring's own openings, so a reading placed
-     *       there is a guest in the dots' space and takes the dots' measure.
-     *   <li><b>Middle</b> is limited by the ring's interior, which is the largest
-     *       plainly available area in the glyph and the place a reading is actually
-     *       meant to sit.
-     * </ul>
-     *
-     * <p>Stating it this way is what keeps the three slots from having to share one
-     * compromised number: the middle gets the room it visibly has, while the two end
-     * slots stay in proportion with the dots they stand in for.
-     */
+    /** Available ink height inside the circle or between an opening and its cut. */
     static float zoneTextRoomH(int z) {
         if (z == 1) {
             // The ring's interior, less a margin so the ink does not touch the arc.
@@ -389,8 +366,11 @@ final class TrioGeometry {
             return 2f * (B_R - Prefs.DEF_RING_STROKE) - 2f * ZONE_TEXT_INSET
                     - 2f * ZONE_TYPE_FRINGE;
         }
-        // A signal-dot box, less the same margin.
-        return signalDotBoxH(z) - 2f * ZONE_TEXT_INSET;
+        // Text can use the entire opening between the cut and the ink edge.
+        // The smaller dot boxes only position signal rows.
+        final float top = z == 0 ? INK_Y : ZONE_CUT_BOTTOM;
+        final float bottom = z == 0 ? ZONE_CUT_TOP : INK_Y + INK_H;
+        return Math.max(0f, (bottom - top) - 2f * ZONE_TEXT_INSET);
     }
 
     /**
@@ -552,50 +532,6 @@ final class TrioGeometry {
 
 
     /**
-     * The horizontal room a placed text piece may use in zone {@code z}, in design
-     * units.
-     *
-     * <p>A single width budget cannot be right, because the ring is round: the room
-     * left at a given height is that height's <em>chord</em>, and it shrinks toward
-     * the top and bottom of the glyph. Fitting to the chord is what stops a wide
-     * reading from clipping the arc at its corners - which is what a budget measured
-     * only at the centre line did.
-     */
-    static float zoneTextRoomW(int z, int ringStroke, float inkH) {
-        if (z != 1) {
-            // The end thirds sit in the ring's own openings, where there is no arc across
-            // the slot at all - the ink there is bounded by the arc's END CAPS, not by a
-            // chord that the text's own height would narrow.
-            //
-            // Measuring the chord there was wrong twice over: it made the budget depend on
-            // the line's height (so the fit oscillated between two values instead of
-            // converging), and at the top it collapsed the budget to about 20 units the
-            // moment the text's upper edge passed the circle's apex - a cliff that no
-            // amount of iterating could settle on.
-            //
-            // The room in an opening is its chord: the straight distance between the two
-            // caps, which is fixed by the opening's width, not by the text.
-            return Math.max(0f, openingChord(z, ringStroke));
-        }
-        final float centre = zoneTextCy(z, ringStroke);
-        final float half = Math.max(0f, inkH) * 0.5f;
-        // The middle third is inside the ring, so its budget really is a chord - and one
-        // that narrows as the line grows, which is why the caller iterates.
-        final float rowA = centre - half;
-        final float rowB = centre + half;
-        final float binding = Math.abs(rowA - B_CY) > Math.abs(rowB - B_CY) ? rowA : rowB;
-        final double dy = binding - B_CY;
-        final double inside = (double) B_R * B_R - dy * dy;
-        if (inside <= 0) {
-            return Math.max(0f, gapClearWidth(ringStroke) - 2f * ZONE_TYPE_FRINGE);
-        }
-        final float chord = (float) (2.0 * Math.sqrt(inside));
-        // One stroke of ink lies inside the arc (half at each side), plus the
-        // antialiased rim of both the glyph and the arc.
-        return Math.max(0f, chord - ringStroke - 4f * ZONE_TYPE_FRINGE);
-    }
-
-    /**
      * The straight distance between the two arc caps of a zone's opening, in design
      * units.
      *
@@ -610,11 +546,6 @@ final class TrioGeometry {
         return Math.max(0f, chord - ringStroke - 4f * ZONE_TYPE_FRINGE);
     }
 
-    /** The width budget at the centre line alone, for a line whose height is unknown. */
-    static float zoneTextRoomW(int z, int ringStroke) {
-        return zoneTextRoomW(z, ringStroke, 0f);
-    }
-
     /**
      * Clearance kept between a fitted line's edge and the arc, in design units.
      *
@@ -624,15 +555,21 @@ final class TrioGeometry {
     private static final float ZONE_TYPE_FRINGE = 1f;
 
     /**
-     * The centre a placed piece of <em>text</em> is drawn on, per zone.
-     *
-     * <p>The same centres the drawn figures use, deliberately: text that shifted
-     * whenever a cut line moved would sit off-centre from the arcs, the bolt and the
-     * dot rows it shares a third with, and every fit above is measured about this
-     * same point so the two always agree.
+     * Centre text in the band used to fit it. Figures keep their own centres.
      */
     static float zoneTextCy(int z, int ringStroke) {
-        return ZONE_CY[z];
+        // The end thirds centre their text on the BAND's middle (see
+        // {@link #zoneTextRoomH}), which sits a little off the figures'
+        // ZONE_CY: the ink box's edge is nearer than the cut. The drawn
+        // figures keep ZONE_CY; text is the one piece bounded by the band,
+        // so it is centred on the band.
+        if (z == 0) {
+            return (INK_Y + ZONE_CUT_TOP) / 2f;
+        }
+        if (z == 2) {
+            return (ZONE_CUT_BOTTOM + INK_Y + INK_H) / 2f;
+        }
+        return (ZONE_CUT_TOP + ZONE_CUT_BOTTOM) * 0.5f;
     }
 
     /**
@@ -645,7 +582,7 @@ final class TrioGeometry {
      * sizes the sliders reach, and small enough that it costs a fifth of a point at
      * the default size.
      */
-    private static final float ZONE_TEXT_INSET = 2.5f;
+    private static final float ZONE_TEXT_INSET = 2f;
 
     /**
      * Clearance kept from the arc's antialiased fringe, in design units.
@@ -1688,34 +1625,7 @@ final class TrioGeometry {
         return capReadingsWidth(stroke) * (1f - CAP_TIME_WIDTH_SHARE);
     }
 
-    /**
-     * How wide a capsule reading is allowed to be, from its OWN size.
-     *
-     * <p>The two interior cells are independent components sitting on one track, not a width
-     * divided between them. Each is as wide as the reading it draws, capped by the track it
-     * has to stay on:
-     *
-     * <ul>
-     *   <li>the LEFT cell starts at the interior's left edge and grows rightwards;</li>
-     *   <li>the RIGHT cell ends at the interior's right edge and grows leftwards;</li>
-     *   <li>neither can pass the other, so the track is what limits them.</li>
-     * </ul>
-     *
-     * <p>An earlier version divided the interior between the two cells in proportion to their
-     * strings. That makes each cell's width depend on the other's CONTENT - place a clock on
-     * the left and the number on the right shrinks - which is what "the two are squeezing each
-     * other" describes, and it produced a press highlight that changed width with whatever the
-     * cell happened to be showing. A component's size is its own business.
-     *
-     * <p>So the answer is the whole track: a reading is fitted to the room it could use if it
-     * were alone, and the other cell does not shrink it. What keeps them apart is the drawing
-     * order and the alignment - each cell hangs off its own edge and grows inwards - so a
-     * reading that would overrun is fitted down by {@code fitSize} against the same number,
-     * not by a width handed out in advance.
-     *
-     * @param stroke       the capsule's stroke, which sets the interior
-     * @param forLeft      which edge to measure from; the track is the same either way
-     */
+    /** Width between the fixed text anchors with one gap reserved for the pair. */
     static float capReadingTrackWidth(float stroke) {
         return capReadingsWidth(stroke);
     }

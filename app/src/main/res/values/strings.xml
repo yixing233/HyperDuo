@@ -28,9 +28,6 @@
     <string name="drawing_priority_showing">第 1 位 · 正在显示</string>
     <string name="drawing_pick_in_zone">已在环内</string>
     <string name="drawing_pick_elsewhere">在别处</string>
-    <string name="drawing_pick_showing_now">正在显示这个组件。</string>
-    <string name="drawing_pick_promote_summary">已在环内，点它会挪到第一位。</string>
-    <string name="drawing_pick_move_summary">目前在%1$s，点它会移到这一处，%1$s 将空出。</string>
     <string name="drawing_move_title">移到这一处？</string>
     <string name="drawing_move_summary">%1$s 目前在%2$s。移到这里后，%2$s 就不再有它了。</string>
     <string name="drawing_move_confirm">移到这里</string>
@@ -67,7 +64,6 @@
     <string name="drawing_part_battery">电池</string>
     <string name="drawing_part_readouts">读数组</string>
     <string name="drawing_part_ring">环内组件</string>
-    <string name="drawing_parts_title">组件外观</string>
     <string name="drawing_preview_hidden">预览已隐藏</string>
     <string name="drawing_readout_sample_summary">环外读数组的示例，实际内容随状态变化。</string>
     <string name="drawing_theme_dark">深色</string>
@@ -102,7 +98,6 @@
     <string name="drawing_master_off">已关闭总开关，预览按你选的样式照画，但状态栏不会显示。</string>
     <string name="drawing_settings_title">「%1$s」的设置</string>
     <string name="drawing_settings_none">这一项没有可调的尺寸或颜色。</string>
-    <string name="drawing_close">关闭</string>
 
     <string name="master_title">启用三合一图标</string>
 
@@ -117,6 +112,8 @@
     <string name="show_mobile_summary">底部绘制四个电平点表示移动信号强度。</string>
 
 
+    <string name="low_shows_value_title">低电量时优先显示电量</string>
+    <string name="low_shows_value_summary">将电量数字放在圆环中部后，电量降至阈值或更低时优先显示数字。高于阈值后恢复原顺序。</string>
     <string name="charging_shows_value_title">充电时环内显示电量</string>
     <string name="charging_shows_value_summary">充电时中间显示电量百分比，拔线后恢复原来的内容。仅环形样式。</string>
     <string name="show_value_title">显示电量数字</string>
@@ -125,10 +122,10 @@
     <string name="show_bolt_title">充电时显示闪电</string>
     <string name="bolt_scale_placed_hint">组件排序里的充电闪电</string>
     <string name="bolt_scale_title">充电闪电大小</string>
-    <string name="bolt_scale_summary">默认 100%，可调 60–160%。</string>
+    <string name="bolt_scale_summary" formatted="false">默认 100%，可调 60–160%。</string>
     <string name="show_bolt_summary">充电时环内改为闪电图标。</string>
     <string name="dot_scale_title">环内信号点大小</string>
-    <string name="dot_scale_summary">上部与下部两排点共用。默认 100% 即点径等于环的粗细；可调 50–160%，放大会在上下的缺口里停止增长。</string>
+    <string name="dot_scale_summary" formatted="false">上部与下部两排点共用。默认 100% 即点径等于环的粗细；可调 50–160%，放大会在上下的缺口里停止增长。</string>
 
     <string name="type_hide_on_wifi_title">连 Wi-Fi 时隐藏网络类型</string>
     <string name="type_hide_on_wifi_summary">Wi-Fi 已连接时隐藏，断开或切到流量后自动恢复。</string>
@@ -149,10 +146,16 @@
     <string name="perf_temp_title">电池温度</string>
 
     <string name="glyph_scale_title">图标整体尺寸</string>
-    <string name="glyph_scale_summary">默认 100%，可调 60–100%。</string>
+    <string name="glyph_scale_summary" formatted="false">默认 100%，可调 60–125%，每步 0.5%。</string>
+    <string name="glyph_dx_title">整体水平偏移</string>
+    <string name="glyph_dx_summary">图标和环外组件一起移动，负值向左，正值向右。</string>
+    <string name="glyph_dy_title">整体垂直偏移</string>
+    <string name="glyph_dy_summary">图标和环外组件一起移动，负值向上，正值向下。</string>
+    <string name="perf_margin_title">读数组间距</string>
+    <string name="perf_margin_summary">读数组朝电池一侧的间距，默认 2dp，可调 0–16dp。</string>
 
     <string name="perf_scale_title">读数整体尺寸</string>
-    <string name="perf_scale_summary">默认 100%，可调 60–150%。</string>
+    <string name="perf_scale_summary" formatted="false">默认 100%，可调 60–150%。</string>
     <string name="perf_weight_title">读数字重</string>
     <string name="perf_weight_summary">默认 700，可调 100–900。</string>
 
@@ -174,7 +177,7 @@
     <string name="color_reset_confirm">恢复</string>
 
     <string name="low_threshold_title">低电量阈值</string>
-    <string name="low_threshold_summary">默认 20%，可调 5–50%。</string>
+    <string name="low_threshold_summary" formatted="false">默认 20%，可调 5–50%。</string>
 
     <string name="stroke_title">环线粗细</string>
     <string name="stroke_summary">默认 14dp，可调 4–16dp。</string>
@@ -182,28 +185,30 @@
     <string name="stroke_summary_rect">默认 14dp，可调 4–16dp。</string>
 
     <string name="wifi_scale_title">Wi-Fi 弧尺寸</string>
-    <string name="wifi_scale_summary">默认 100%，可调 60–160%。在各自样式的适配空间内放大。</string>
+    <string name="wifi_scale_summary" formatted="false">默认 100%，可调 60–160%。在各自样式的适配空间内放大。</string>
     <string name="arc_stroke_title">弧线粗细</string>
     <string name="arc_stroke_summary">默认 12dp，可调 3–16dp。</string>
     <string name="arc_stroke_summary_rect">默认 12dp，可调 3–16dp。</string>
 
-    <string name="value_size_title">数字字号</string>
-    <string name="value_size_summary">默认 36，可调 16–44（环内居中最大 56）。</string>
+    <string name="value_size_title">数字字号（中部）</string>
+    <string name="value_size_summary">圆环中部和胶囊最高 80，空间不足时自动缩小。</string>
+    <string name="value_end_size_title">数字字号（上/下部）</string>
+    <string name="value_end_size_summary">圆环上下开口共用，可调 16–42。三位数会按开口宽度自动缩小。</string>
 
     <string name="value_weight_title">数字字重</string>
     <string name="value_weight_summary">默认 700，可调 100–900。</string>
 
     <string name="clock_size_title">时钟字号</string>
-    <string name="clock_size_summary">默认 36，可调 16–44。</string>
+    <string name="clock_size_summary">默认 36，圆环最高 64，胶囊最高 80。空间不足时自动缩小。</string>
 
     <string name="clock_weight_title">时钟字重</string>
     <string name="clock_weight_summary">默认 700，可调 100–900。</string>
 
     <string name="type_size_title">网络类型字号</string>
-    <string name="type_size_summary">默认 32，可调 16–44。</string>
+    <string name="type_size_summary">默认 32，圆环最高 64，胶囊最高 80。空间不足时自动缩小。</string>
 
     <string name="out_type_size_title">环外网络类型字号</string>
-    <string name="out_type_size_summary">默认 14dp，可调 8–26dp。</string>
+    <string name="out_type_size_summary">默认 14dp，可调 8–26dp。超出状态栏高度时自动缩小。</string>
 
     <string name="out_type_margin_left_title">环外网络类型左边距</string>
     <string name="out_type_margin_left_summary">默认 2dp，可调 0–16dp。</string>
@@ -212,7 +217,7 @@
     <string name="out_type_margin_right_summary">默认 2dp，可调 0–16dp。</string>
 
     <string name="type_suffix_scale_title">5GA 中 A 的比例</string>
-    <string name="type_suffix_scale_summary">默认 65%，可调 50–100%。</string>
+    <string name="type_suffix_scale_summary" formatted="false">默认 65%，可调 50–100%。</string>
 
     <string name="type_weight_title">网络类型字重</string>
     <string name="type_weight_summary">默认 700，可调 100–900。</string>
@@ -297,7 +302,19 @@
     
     <!-- Capsule interior cell nudges, in design units. -->
     <string name="capsule_container_title">胶囊结构</string>
-    <string name="capsule_container_summary">长度与左右两格的位置。</string>
+    <string name="capsule_container_summary">调整长度、对齐和偏移。可在组件排序中添加中部组件。</string>
+    <string name="shade_native_title">控制中心使用原生电池</string>
+    <string name="shade_native_summary">下拉控制中心时，显示系统电池图标和双排信号。</string>
+    <string name="shade_details_title">单独设置控制中心读数</string>
+    <string name="shade_details_summary">分别选择下拉时显示的功率和温度，不影响状态栏。</string>
+    <string name="shade_power_title">控制中心显示充电功率</string>
+    <string name="shade_temp_title">控制中心显示电池温度</string>
+    <string name="capsule_centered_title">格内居中</string>
+    <string name="capsule_centered_summary">单项在胶囊内居中，双项在各自格内居中。添加中部组件后自动按三格居中。</string>
+    <string name="type_on_signal_title">网络类型显示在信号上方</string>
+    <string name="type_on_signal_summary">网络类型和信号都设为环外并开启堆叠信号时，合并为一列。</string>
+    <string name="inline_bolt_title">闪电紧跟电量数字</string>
+    <string name="inline_bolt_summary">充电时，在圆环中部电量数字旁显示闪电。其他位置已有闪电时不重复显示。</string>
     <string name="capsule_length_title">胶囊长度</string>
     <string name="capsule_length_summary">默认 0，可调 -30 到 60。加长的是两端圆角之间的直线段，胶囊随之变宽，圆角与高度不变。</string>
     <string name="capsule_nudge_left_dx_title">左格水平位置</string>

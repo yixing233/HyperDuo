@@ -57,7 +57,7 @@ public final class TrioSettings {
      * and reads {@link #arcStroke} as the Wi-Fi arcs' stroke width, which also
      * decides their vertical position; the capsule ignores {@link #valueCentred}
      * too, draws the time inside the glyph - which is what makes it hide the
-     * bar's own clock, see {@link TrioAppearance#hidesStatusClock()} - and reads
+     * bar's own clock, see {@link TrioAppearance#usesClock()} - and reads
      * {@link #ringStroke} as the outline's thickness. {@link TrioAppearance} is
      * where those differences are resolved, so nothing else has to know them.
      */
@@ -145,6 +145,13 @@ public final class TrioSettings {
     public int ringStroke;
     public int arcStroke;
     public int valueSize;
+    /**
+     * The percentage's size for the ring's OPENING placement (top or bottom
+     * band). A field of its own because the openings hold less ink than the
+     * interior, so their honest ceiling is their own - see
+     * {@code Prefs.MAX_RING_VALUE_END_SIZE}.
+     */
+    public int valueEndSize;
     /** Numeric font weight of the value/type text, 100..900. */
     public int valueWeight;
     /**
@@ -210,6 +217,14 @@ public final class TrioSettings {
     public boolean typeHideOnWifi;
     /** While charging the ring centre shows the percentage; see {@link Prefs#KEY_CHARGING_SHOWS_VALUE}. */
     public boolean chargingShowsValue;
+    public boolean lowShowsValue;
+    public boolean shadeNative;
+    public boolean shadeDetails;
+    public boolean shadePower;
+    public boolean shadeTemp;
+    public boolean capsuleCentered;
+    public boolean typeOnSignal;
+    public boolean inlineBolt;
     /**
      * Absolute path of the user's font file, or "" for the system face.
      *
@@ -259,7 +274,8 @@ public final class TrioSettings {
      * view away entirely, and turning either on brings back the same view with
      * only the requested segment drawn.
      */
-    public boolean perfTemp;
+    public boolean perfTemp;
+
     /** Drops the temperature unless charging; see {@link Prefs#KEY_PERF_TEMP_CHARGING_ONLY}. */
     public boolean perfTempChargingOnly;
 
@@ -284,11 +300,9 @@ public final class TrioSettings {
      * changing it re-runs the pair's fit.
      */
     public int perfWeight;
-    /**
-     * Overall size of the trio glyph, as a percentage of the fit the host box
-     * implies. Shrink-only; see {@link Prefs#KEY_GLYPH_SCALE}.
-     */
-    public int glyphScale;
+    /** Overall size in percent, physical offsets in half dp, readout gap in dp. */
+    public float glyphScale;
+    public int glyphDx, glyphDy, perfMargin;
     /** Interior cell nudges, in design units; see Prefs.KEY_CAPSULE_LEFT_DX. */
     public int capsuleLeftDx;
     public int capsuleLeftDy;
@@ -324,6 +338,7 @@ public final class TrioSettings {
         s.perfScale = Prefs.DEF_PERF_SCALE;
         s.perfWeight = Prefs.DEF_PERF_WEIGHT;
         s.glyphScale = Prefs.DEF_GLYPH_SCALE;
+        s.perfMargin = Prefs.DEF_PERF_MARGIN;
         s.capsuleLeftDx = Prefs.DEF_CAPSULE_NUDGE;
         s.capsuleLeftDy = Prefs.DEF_CAPSULE_NUDGE;
         s.capsuleRightDx = Prefs.DEF_CAPSULE_NUDGE;
@@ -342,6 +357,7 @@ public final class TrioSettings {
         s.ringStroke = Prefs.DEF_RING_STROKE;
         s.arcStroke = Prefs.DEF_ARC_STROKE;
         s.valueSize = Prefs.DEF_VALUE_SIZE;
+        s.valueEndSize = Prefs.DEF_VALUE_END_SIZE;
         s.valueWeight = Prefs.DEF_VALUE_WEIGHT;
         s.clockSize = Prefs.DEF_CLOCK_SIZE;
         s.clockWeight = Prefs.DEF_CLOCK_WEIGHT;
@@ -356,6 +372,14 @@ public final class TrioSettings {
         s.wifiScale = Prefs.DEF_WIFI_SCALE;
         s.typeHideOnWifi = Prefs.DEF_TYPE_HIDE_ON_WIFI;
         s.chargingShowsValue = Prefs.DEF_CHARGING_SHOWS_VALUE;
+        s.lowShowsValue = Prefs.DEF_LOW_SHOWS_VALUE;
+        s.shadeNative = Prefs.DEF_SHADE_NATIVE;
+        s.shadeDetails = Prefs.DEF_SHADE_DETAILS;
+        s.shadePower = Prefs.DEF_SHADE_POWER;
+        s.shadeTemp = Prefs.DEF_SHADE_TEMP;
+        s.capsuleCentered = Prefs.DEF_CAPSULE_CENTERED;
+        s.typeOnSignal = Prefs.DEF_TYPE_ON_SIGNAL;
+        s.inlineBolt = Prefs.DEF_INLINE_BOLT;
         s.fontPath = Prefs.DEF_FONT_PATH;
         s.dotScale = Prefs.DEF_DOT_SCALE;
         s.outOrder = Prefs.OUT_DEFAULT_ORDER.clone();
@@ -458,9 +482,17 @@ public final class TrioSettings {
         s.perfWeight = Prefs.clamp(
                 p.getInt(Prefs.KEY_PERF_WEIGHT, Prefs.DEF_PERF_WEIGHT),
                 Prefs.MIN_PERF_WEIGHT, Prefs.MAX_PERF_WEIGHT);
-        s.glyphScale = Prefs.clamp(
-                p.getInt(Prefs.KEY_GLYPH_SCALE, Prefs.DEF_GLYPH_SCALE),
-                Prefs.MIN_GLYPH_SCALE, Prefs.MAX_GLYPH_SCALE);
+        s.glyphScale = p.contains(Prefs.KEY_GLYPH_HALF_PCT)
+                ? Prefs.clamp(p.getInt(Prefs.KEY_GLYPH_HALF_PCT, 200),
+                        2 * Prefs.MIN_GLYPH_SCALE, 2 * Prefs.MAX_GLYPH_SCALE) / 2f
+                : Prefs.clamp(p.getInt(Prefs.KEY_GLYPH_SCALE, Prefs.DEF_GLYPH_SCALE),
+                        Prefs.MIN_GLYPH_SCALE, Prefs.MAX_GLYPH_SCALE);
+        s.glyphDx = Prefs.clamp(p.getInt(Prefs.KEY_GLYPH_DX, 0),
+                -Prefs.MAX_GLYPH_OFFSET, Prefs.MAX_GLYPH_OFFSET);
+        s.glyphDy = Prefs.clamp(p.getInt(Prefs.KEY_GLYPH_DY, 0),
+                -Prefs.MAX_GLYPH_OFFSET, Prefs.MAX_GLYPH_OFFSET);
+        s.perfMargin = Prefs.clamp(p.getInt(Prefs.KEY_PERF_MARGIN, Prefs.DEF_PERF_MARGIN),
+                0, Prefs.MAX_PERF_MARGIN);
         s.capsuleLeftDx = Prefs.clamp(p.getInt(Prefs.KEY_CAPSULE_LEFT_DX,
                 Prefs.DEF_CAPSULE_NUDGE), Prefs.MIN_CAPSULE_NUDGE_X,
                 Prefs.MAX_CAPSULE_NUDGE_X);
@@ -488,16 +520,19 @@ public final class TrioSettings {
                 Prefs.MIN_LOW_THRESHOLD, Prefs.MAX_LOW_THRESHOLD);
 
         s.ringStroke = Prefs.clamp(
-                p.getInt(Prefs.KEY_RING_STROKE, Prefs.DEF_RING_STROKE),
+                readStyledInt(p, Prefs.KEY_RING_STROKE, Prefs.DEF_RING_STROKE, s.trioStyle),
                 Prefs.MIN_RING_STROKE, Prefs.MAX_RING_STROKE);
         s.arcStroke = Prefs.clamp(
-                p.getInt(Prefs.KEY_ARC_STROKE, Prefs.DEF_ARC_STROKE),
+                readStyledInt(p, Prefs.KEY_ARC_STROKE, Prefs.DEF_ARC_STROKE, s.trioStyle),
                 Prefs.MIN_ARC_STROKE, Prefs.MAX_ARC_STROKE);
         s.valueSize = Prefs.clamp(
-                p.getInt(Prefs.KEY_VALUE_SIZE, Prefs.DEF_VALUE_SIZE),
+                readStyledInt(p, Prefs.KEY_VALUE_SIZE, Prefs.DEF_VALUE_SIZE, s.trioStyle),
                 Prefs.MIN_VALUE_SIZE, Prefs.maxValueSize(s.trioStyle));
+        s.valueEndSize = Prefs.clamp(
+                readStyledInt(p, Prefs.KEY_VALUE_END_SIZE, Prefs.DEF_VALUE_END_SIZE, s.trioStyle),
+                Prefs.MIN_VALUE_SIZE, Prefs.maxValueEndSize(s.trioStyle));
         s.valueWeight = Prefs.clamp(
-                p.getInt(Prefs.KEY_VALUE_WEIGHT, Prefs.DEF_VALUE_WEIGHT),
+                readStyledInt(p, Prefs.KEY_VALUE_WEIGHT, Prefs.DEF_VALUE_WEIGHT, s.trioStyle),
                 Prefs.MIN_VALUE_WEIGHT, Prefs.MAX_VALUE_WEIGHT);
         // The clock falls back to the value's OWN size and weight, not to the
         // constants: before these two keys existed the time was drawn at exactly
@@ -506,13 +541,13 @@ public final class TrioSettings {
         // constants are the same numbers, but only the fallback makes the upgrade
         // invisible for a user who had changed the old setting.
         s.clockSize = Prefs.clamp(
-                p.getInt(Prefs.KEY_CLOCK_SIZE, s.valueSize),
+                readStyledInt(p, Prefs.KEY_CLOCK_SIZE, s.valueSize, s.trioStyle),
                 Prefs.MIN_CLOCK_SIZE, Prefs.maxClockSize(s.trioStyle));
         s.clockWeight = Prefs.clamp(
-                p.getInt(Prefs.KEY_CLOCK_WEIGHT, s.valueWeight),
+                readStyledInt(p, Prefs.KEY_CLOCK_WEIGHT, s.valueWeight, s.trioStyle),
                 Prefs.MIN_CLOCK_WEIGHT, Prefs.MAX_CLOCK_WEIGHT);
         s.typeSize = Prefs.clamp(
-                p.getInt(Prefs.KEY_TYPE_SIZE, Prefs.DEF_TYPE_SIZE),
+                readStyledInt(p, Prefs.KEY_TYPE_SIZE, Prefs.DEF_TYPE_SIZE, s.trioStyle),
                 Prefs.MIN_TYPE_SIZE, Prefs.maxTypeSize(s.trioStyle));
         s.outTypeSize = readOutTypeSize(p, density);
         s.outSignalSize = Prefs.clamp(
@@ -528,26 +563,43 @@ public final class TrioSettings {
                 p.getInt(Prefs.KEY_OUT_SIGNAL_MARGIN, Prefs.DEF_OUT_SIGNAL_MARGIN),
                 Prefs.MIN_OUT_SIGNAL_MARGIN, Prefs.MAX_OUT_SIGNAL_MARGIN);
         s.typeSuffixScale = Prefs.clamp(
-                p.getInt(Prefs.KEY_TYPE_SUFFIX_SCALE, Prefs.DEF_TYPE_SUFFIX_SCALE),
+                readStyledInt(p, Prefs.KEY_TYPE_SUFFIX_SCALE, Prefs.DEF_TYPE_SUFFIX_SCALE,
+                        s.trioStyle),
                 Prefs.MIN_TYPE_SUFFIX_SCALE, Prefs.MAX_TYPE_SUFFIX_SCALE);
         s.boltScale = Prefs.clamp(
-                p.getInt(Prefs.KEY_BOLT_SCALE, Prefs.DEF_BOLT_SCALE),
+                readStyledInt(p, Prefs.KEY_BOLT_SCALE, Prefs.DEF_BOLT_SCALE, s.trioStyle),
                 Prefs.MIN_BOLT_SCALE, Prefs.MAX_BOLT_SCALE);
         s.wifiScale = Prefs.clamp(
-                p.getInt(Prefs.KEY_WIFI_SCALE, Prefs.DEF_WIFI_SCALE),
+                readStyledInt(p, Prefs.KEY_WIFI_SCALE, Prefs.DEF_WIFI_SCALE, s.trioStyle),
                 Prefs.MIN_WIFI_SCALE, Prefs.MAX_WIFI_SCALE);
         s.typeHideOnWifi = p.getBoolean(Prefs.KEY_TYPE_HIDE_ON_WIFI,
                 Prefs.DEF_TYPE_HIDE_ON_WIFI);
         s.chargingShowsValue = p.getBoolean(Prefs.KEY_CHARGING_SHOWS_VALUE,
                 Prefs.DEF_CHARGING_SHOWS_VALUE);
+        s.lowShowsValue = p.getBoolean(Prefs.KEY_LOW_SHOWS_VALUE,
+                Prefs.DEF_LOW_SHOWS_VALUE);
+        s.shadeNative = p.getBoolean(Prefs.KEY_SHADE_NATIVE,
+                Prefs.DEF_SHADE_NATIVE);
+        s.shadeDetails = p.getBoolean(Prefs.KEY_SHADE_DETAILS,
+                Prefs.DEF_SHADE_DETAILS);
+        s.shadePower = p.getBoolean(Prefs.KEY_SHADE_POWER,
+                Prefs.DEF_SHADE_POWER);
+        s.shadeTemp = p.getBoolean(Prefs.KEY_SHADE_TEMP,
+                Prefs.DEF_SHADE_TEMP);
+        s.capsuleCentered = p.getBoolean(Prefs.KEY_CAPSULE_CENTERED,
+                Prefs.DEF_CAPSULE_CENTERED);
+        s.typeOnSignal = p.getBoolean(Prefs.KEY_TYPE_ON_SIGNAL,
+                Prefs.DEF_TYPE_ON_SIGNAL);
+        s.inlineBolt = p.getBoolean(Prefs.KEY_INLINE_BOLT,
+                Prefs.DEF_INLINE_BOLT);
         s.fontPath = readFontPath(p.getString(Prefs.KEY_FONT_PATH, Prefs.DEF_FONT_PATH));
         s.dotScale = Prefs.clamp(
-                p.getInt(Prefs.KEY_DOT_SCALE, Prefs.DEF_DOT_SCALE),
+                readStyledInt(p, Prefs.KEY_DOT_SCALE, Prefs.DEF_DOT_SCALE, s.trioStyle),
                 Prefs.MIN_DOT_SCALE, Prefs.MAX_DOT_SCALE);
         s.outOrder = Prefs.decodeOutOrder(
                 p.getString(Prefs.KEY_OUT_ORDER, Prefs.OUT_DEFAULT_ORDER_STRING));
         s.typeWeight = Prefs.clamp(
-                p.getInt(Prefs.KEY_TYPE_WEIGHT, Prefs.DEF_TYPE_WEIGHT),
+                readStyledInt(p, Prefs.KEY_TYPE_WEIGHT, Prefs.DEF_TYPE_WEIGHT, s.trioStyle),
                 Prefs.MIN_TYPE_WEIGHT, Prefs.MAX_TYPE_WEIGHT);
         s.trackAlpha = Prefs.clamp(
                 p.getInt(Prefs.KEY_TRACK_ALPHA, Prefs.DEF_TRACK_ALPHA),
@@ -774,6 +826,24 @@ public final class TrioSettings {
         s.signalMode = other.signalMode;
         s.stackedSignal = other.stackedSignal;
         s.ringZones = copyZones(other.ringZones);
+        // The size family rides along: since it joined the per-arrangement
+        // split, each canvas tunes its own type scale, stroke and figure
+        // sizes, and a preview built on the CURRENT arrangement's sizes would
+        // change the moment one of its sliders moved - the tile for the OTHER
+        // shape visibly shifting while its own settings were untouched.
+        s.ringStroke = other.ringStroke;
+        s.arcStroke = other.arcStroke;
+        s.valueSize = other.valueSize;
+        s.valueEndSize = other.valueEndSize;
+        s.valueWeight = other.valueWeight;
+        s.clockSize = other.clockSize;
+        s.clockWeight = other.clockWeight;
+        s.typeSize = other.typeSize;
+        s.typeWeight = other.typeWeight;
+        s.typeSuffixScale = other.typeSuffixScale;
+        s.boltScale = other.boltScale;
+        s.wifiScale = other.wifiScale;
+        s.dotScale = other.dotScale;
         return s;
     }
 
@@ -850,6 +920,9 @@ public final class TrioSettings {
         s.perfScale = perfScale;
         s.perfWeight = perfWeight;
         s.glyphScale = glyphScale;
+        s.glyphDx = glyphDx;
+        s.glyphDy = glyphDy;
+        s.perfMargin = perfMargin;
         s.capsuleLeftDx = capsuleLeftDx;
         s.capsuleLeftDy = capsuleLeftDy;
         s.capsuleRightDx = capsuleRightDx;
@@ -868,6 +941,7 @@ public final class TrioSettings {
         s.ringStroke = ringStroke;
         s.arcStroke = arcStroke;
         s.valueSize = valueSize;
+        s.valueEndSize = valueEndSize;
         s.valueWeight = valueWeight;
         s.clockSize = clockSize;
         s.clockWeight = clockWeight;
@@ -882,6 +956,14 @@ public final class TrioSettings {
         s.wifiScale = wifiScale;
         s.typeHideOnWifi = typeHideOnWifi;
         s.chargingShowsValue = chargingShowsValue;
+        s.lowShowsValue = lowShowsValue;
+        s.shadeNative = shadeNative;
+        s.shadeDetails = shadeDetails;
+        s.shadePower = shadePower;
+        s.shadeTemp = shadeTemp;
+        s.capsuleCentered = capsuleCentered;
+        s.typeOnSignal = typeOnSignal;
+        s.inlineBolt = inlineBolt;
         s.fontPath = fontPath;
         s.dotScale = dotScale;
         s.outOrder = outOrder == null ? Prefs.OUT_DEFAULT_ORDER.clone() : outOrder.clone();
@@ -939,7 +1021,11 @@ public final class TrioSettings {
             case Prefs.KEY_PERF_TEMP_CHARGING_ONLY: perfTempChargingOnly = src.perfTempChargingOnly; return true;
             case Prefs.KEY_PERF_SCALE: perfScale = src.perfScale; return true;
         case Prefs.KEY_PERF_WEIGHT: perfWeight = src.perfWeight; return true;
+            case Prefs.KEY_GLYPH_HALF_PCT:
             case Prefs.KEY_GLYPH_SCALE: glyphScale = src.glyphScale; return true;
+            case Prefs.KEY_GLYPH_DX: glyphDx = src.glyphDx; return true;
+            case Prefs.KEY_GLYPH_DY: glyphDy = src.glyphDy; return true;
+            case Prefs.KEY_PERF_MARGIN: perfMargin = src.perfMargin; return true;
             case Prefs.KEY_CAPSULE_LEFT_DX: capsuleLeftDx = src.capsuleLeftDx; return true;
             case Prefs.KEY_CAPSULE_LEFT_DY: capsuleLeftDy = src.capsuleLeftDy; return true;
             case Prefs.KEY_CAPSULE_RIGHT_DX: capsuleRightDx = src.capsuleRightDx; return true;
@@ -956,6 +1042,7 @@ public final class TrioSettings {
             case Prefs.KEY_RING_STROKE: ringStroke = src.ringStroke; return true;
             case Prefs.KEY_ARC_STROKE: arcStroke = src.arcStroke; return true;
             case Prefs.KEY_VALUE_SIZE: valueSize = src.valueSize; return true;
+            case Prefs.KEY_VALUE_END_SIZE: valueEndSize = src.valueEndSize; return true;
             case Prefs.KEY_VALUE_WEIGHT: valueWeight = src.valueWeight; return true;
             case Prefs.KEY_CLOCK_SIZE: clockSize = src.clockSize; return true;
             case Prefs.KEY_CLOCK_WEIGHT: clockWeight = src.clockWeight; return true;
@@ -970,6 +1057,14 @@ public final class TrioSettings {
             case Prefs.KEY_WIFI_SCALE: wifiScale = src.wifiScale; return true;
             case Prefs.KEY_TYPE_HIDE_ON_WIFI: typeHideOnWifi = src.typeHideOnWifi; return true;
             case Prefs.KEY_CHARGING_SHOWS_VALUE: chargingShowsValue = src.chargingShowsValue; return true;
+            case Prefs.KEY_LOW_SHOWS_VALUE: lowShowsValue = src.lowShowsValue; return true;
+            case Prefs.KEY_SHADE_NATIVE: shadeNative = src.shadeNative; return true;
+            case Prefs.KEY_SHADE_DETAILS: shadeDetails = src.shadeDetails; return true;
+            case Prefs.KEY_SHADE_POWER: shadePower = src.shadePower; return true;
+            case Prefs.KEY_SHADE_TEMP: shadeTemp = src.shadeTemp; return true;
+            case Prefs.KEY_CAPSULE_CENTERED: capsuleCentered = src.capsuleCentered; return true;
+            case Prefs.KEY_TYPE_ON_SIGNAL: typeOnSignal = src.typeOnSignal; return true;
+            case Prefs.KEY_INLINE_BOLT: inlineBolt = src.inlineBolt; return true;
             case Prefs.KEY_FONT_PATH: fontPath = src.fontPath; return true;
             case Prefs.KEY_DOT_SCALE: dotScale = src.dotScale; return true;
             case Prefs.KEY_OUT_ORDER:
@@ -1037,9 +1132,17 @@ public final class TrioSettings {
         s.perfWeight = Prefs.clamp(
                 bundle.getInt(Prefs.KEY_PERF_WEIGHT, Prefs.DEF_PERF_WEIGHT),
                 Prefs.MIN_PERF_WEIGHT, Prefs.MAX_PERF_WEIGHT);
-        s.glyphScale = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_GLYPH_SCALE, Prefs.DEF_GLYPH_SCALE),
-                Prefs.MIN_GLYPH_SCALE, Prefs.MAX_GLYPH_SCALE);
+        s.glyphScale = bundle.containsKey(Prefs.KEY_GLYPH_HALF_PCT)
+                ? Prefs.clamp(bundle.getInt(Prefs.KEY_GLYPH_HALF_PCT, 200),
+                        2 * Prefs.MIN_GLYPH_SCALE, 2 * Prefs.MAX_GLYPH_SCALE) / 2f
+                : Prefs.clamp(bundle.getInt(Prefs.KEY_GLYPH_SCALE, Prefs.DEF_GLYPH_SCALE),
+                        Prefs.MIN_GLYPH_SCALE, Prefs.MAX_GLYPH_SCALE);
+        s.glyphDx = Prefs.clamp(bundle.getInt(Prefs.KEY_GLYPH_DX, 0),
+                -Prefs.MAX_GLYPH_OFFSET, Prefs.MAX_GLYPH_OFFSET);
+        s.glyphDy = Prefs.clamp(bundle.getInt(Prefs.KEY_GLYPH_DY, 0),
+                -Prefs.MAX_GLYPH_OFFSET, Prefs.MAX_GLYPH_OFFSET);
+        s.perfMargin = Prefs.clamp(bundle.getInt(Prefs.KEY_PERF_MARGIN, Prefs.DEF_PERF_MARGIN),
+                0, Prefs.MAX_PERF_MARGIN);
         s.capsuleLeftDx = Prefs.clamp(bundle.getInt(Prefs.KEY_CAPSULE_LEFT_DX,
                 Prefs.DEF_CAPSULE_NUDGE), Prefs.MIN_CAPSULE_NUDGE_X,
                 Prefs.MAX_CAPSULE_NUDGE_X);
@@ -1065,28 +1168,33 @@ public final class TrioSettings {
                 Prefs.MIN_LOW_THRESHOLD, Prefs.MAX_LOW_THRESHOLD);
 
         s.ringStroke = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_RING_STROKE, Prefs.DEF_RING_STROKE),
+                readStyledInt(bundle, Prefs.KEY_RING_STROKE, Prefs.DEF_RING_STROKE, s.trioStyle),
                 Prefs.MIN_RING_STROKE, Prefs.MAX_RING_STROKE);
         s.arcStroke = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_ARC_STROKE, Prefs.DEF_ARC_STROKE),
+                readStyledInt(bundle, Prefs.KEY_ARC_STROKE, Prefs.DEF_ARC_STROKE, s.trioStyle),
                 Prefs.MIN_ARC_STROKE, Prefs.MAX_ARC_STROKE);
         s.valueSize = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_VALUE_SIZE, Prefs.DEF_VALUE_SIZE),
+                readStyledInt(bundle, Prefs.KEY_VALUE_SIZE, Prefs.DEF_VALUE_SIZE, s.trioStyle),
                 Prefs.MIN_VALUE_SIZE, Prefs.maxValueSize(s.trioStyle));
+        s.valueEndSize = Prefs.clamp(
+                readStyledInt(bundle, Prefs.KEY_VALUE_END_SIZE, Prefs.DEF_VALUE_END_SIZE,
+                        s.trioStyle),
+                Prefs.MIN_VALUE_SIZE, Prefs.maxValueEndSize(s.trioStyle));
         s.valueWeight = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_VALUE_WEIGHT, Prefs.DEF_VALUE_WEIGHT),
+                readStyledInt(bundle, Prefs.KEY_VALUE_WEIGHT, Prefs.DEF_VALUE_WEIGHT,
+                        s.trioStyle),
                 Prefs.MIN_VALUE_WEIGHT, Prefs.MAX_VALUE_WEIGHT);
         // Falls back to the value's own, as in from(SharedPreferences): a bundle
         // that predates these keys - or a sender that simply omits them - keeps the
         // shared-size look rather than snapping the time to a constant.
         s.clockSize = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_CLOCK_SIZE, s.valueSize),
+                readStyledInt(bundle, Prefs.KEY_CLOCK_SIZE, s.valueSize, s.trioStyle),
                 Prefs.MIN_CLOCK_SIZE, Prefs.maxClockSize(s.trioStyle));
         s.clockWeight = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_CLOCK_WEIGHT, s.valueWeight),
+                readStyledInt(bundle, Prefs.KEY_CLOCK_WEIGHT, s.valueWeight, s.trioStyle),
                 Prefs.MIN_CLOCK_WEIGHT, Prefs.MAX_CLOCK_WEIGHT);
         s.typeSize = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_TYPE_SIZE, Prefs.DEF_TYPE_SIZE),
+                readStyledInt(bundle, Prefs.KEY_TYPE_SIZE, Prefs.DEF_TYPE_SIZE, s.trioStyle),
                 Prefs.MIN_TYPE_SIZE, Prefs.maxTypeSize(s.trioStyle));
         s.outTypeSize = Prefs.clamp(
                 bundle.getInt(Prefs.KEY_OUT_TYPE_SIZE_DP, Prefs.DEF_OUT_TYPE_SIZE_DP),
@@ -1104,26 +1212,43 @@ public final class TrioSettings {
                 bundle.getInt(Prefs.KEY_OUT_SIGNAL_MARGIN, Prefs.DEF_OUT_SIGNAL_MARGIN),
                 Prefs.MIN_OUT_SIGNAL_MARGIN, Prefs.MAX_OUT_SIGNAL_MARGIN);
         s.typeSuffixScale = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_TYPE_SUFFIX_SCALE, Prefs.DEF_TYPE_SUFFIX_SCALE),
+                readStyledInt(bundle, Prefs.KEY_TYPE_SUFFIX_SCALE, Prefs.DEF_TYPE_SUFFIX_SCALE,
+                        s.trioStyle),
                 Prefs.MIN_TYPE_SUFFIX_SCALE, Prefs.MAX_TYPE_SUFFIX_SCALE);
         s.boltScale = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_BOLT_SCALE, Prefs.DEF_BOLT_SCALE),
+                readStyledInt(bundle, Prefs.KEY_BOLT_SCALE, Prefs.DEF_BOLT_SCALE, s.trioStyle),
                 Prefs.MIN_BOLT_SCALE, Prefs.MAX_BOLT_SCALE);
         s.wifiScale = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_WIFI_SCALE, Prefs.DEF_WIFI_SCALE),
+                readStyledInt(bundle, Prefs.KEY_WIFI_SCALE, Prefs.DEF_WIFI_SCALE, s.trioStyle),
                 Prefs.MIN_WIFI_SCALE, Prefs.MAX_WIFI_SCALE);
         s.typeHideOnWifi = bundle.getBoolean(Prefs.KEY_TYPE_HIDE_ON_WIFI,
                 Prefs.DEF_TYPE_HIDE_ON_WIFI);
         s.chargingShowsValue = bundle.getBoolean(Prefs.KEY_CHARGING_SHOWS_VALUE,
                 Prefs.DEF_CHARGING_SHOWS_VALUE);
+        s.lowShowsValue = bundle.getBoolean(Prefs.KEY_LOW_SHOWS_VALUE,
+                Prefs.DEF_LOW_SHOWS_VALUE);
+        s.shadeNative = bundle.getBoolean(Prefs.KEY_SHADE_NATIVE,
+                Prefs.DEF_SHADE_NATIVE);
+        s.shadeDetails = bundle.getBoolean(Prefs.KEY_SHADE_DETAILS,
+                Prefs.DEF_SHADE_DETAILS);
+        s.shadePower = bundle.getBoolean(Prefs.KEY_SHADE_POWER,
+                Prefs.DEF_SHADE_POWER);
+        s.shadeTemp = bundle.getBoolean(Prefs.KEY_SHADE_TEMP,
+                Prefs.DEF_SHADE_TEMP);
+        s.capsuleCentered = bundle.getBoolean(Prefs.KEY_CAPSULE_CENTERED,
+                Prefs.DEF_CAPSULE_CENTERED);
+        s.typeOnSignal = bundle.getBoolean(Prefs.KEY_TYPE_ON_SIGNAL,
+                Prefs.DEF_TYPE_ON_SIGNAL);
+        s.inlineBolt = bundle.getBoolean(Prefs.KEY_INLINE_BOLT,
+                Prefs.DEF_INLINE_BOLT);
         s.fontPath = readFontPath(bundle.getString(Prefs.KEY_FONT_PATH, Prefs.DEF_FONT_PATH));
         s.dotScale = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_DOT_SCALE, Prefs.DEF_DOT_SCALE),
+                readStyledInt(bundle, Prefs.KEY_DOT_SCALE, Prefs.DEF_DOT_SCALE, s.trioStyle),
                 Prefs.MIN_DOT_SCALE, Prefs.MAX_DOT_SCALE);
         s.outOrder = Prefs.decodeOutOrder(
                 bundle.getString(Prefs.KEY_OUT_ORDER, Prefs.OUT_DEFAULT_ORDER_STRING));
         s.typeWeight = Prefs.clamp(
-                bundle.getInt(Prefs.KEY_TYPE_WEIGHT, Prefs.DEF_TYPE_WEIGHT),
+                readStyledInt(bundle, Prefs.KEY_TYPE_WEIGHT, Prefs.DEF_TYPE_WEIGHT, s.trioStyle),
                 Prefs.MIN_TYPE_WEIGHT, Prefs.MAX_TYPE_WEIGHT);
         s.trackAlpha = Prefs.clamp(
                 bundle.getInt(Prefs.KEY_TRACK_ALPHA, Prefs.DEF_TRACK_ALPHA),
@@ -1187,7 +1312,10 @@ public final class TrioSettings {
         b.putBoolean(Prefs.KEY_PERF_TEMP_CHARGING_ONLY, perfTempChargingOnly);
         b.putInt(Prefs.KEY_PERF_SCALE, perfScale);
         b.putInt(Prefs.KEY_PERF_WEIGHT, perfWeight);
-        b.putInt(Prefs.KEY_GLYPH_SCALE, glyphScale);
+        b.putInt(Prefs.KEY_GLYPH_HALF_PCT, Math.round(glyphScale * 2));
+        b.putInt(Prefs.KEY_GLYPH_DX, glyphDx);
+        b.putInt(Prefs.KEY_GLYPH_DY, glyphDy);
+        b.putInt(Prefs.KEY_PERF_MARGIN, perfMargin);
         b.putInt(Prefs.KEY_CAPSULE_LEFT_DX, capsuleLeftDx);
         b.putInt(Prefs.KEY_CAPSULE_LEFT_DY, capsuleLeftDy);
         b.putInt(Prefs.KEY_CAPSULE_RIGHT_DX, capsuleRightDx);
@@ -1206,6 +1334,7 @@ public final class TrioSettings {
         b.putInt(Prefs.KEY_RING_STROKE, ringStroke);
         b.putInt(Prefs.KEY_ARC_STROKE, arcStroke);
         b.putInt(Prefs.KEY_VALUE_SIZE, valueSize);
+        b.putInt(Prefs.KEY_VALUE_END_SIZE, valueEndSize);
         b.putInt(Prefs.KEY_VALUE_WEIGHT, valueWeight);
         b.putInt(Prefs.KEY_CLOCK_SIZE, clockSize);
         b.putInt(Prefs.KEY_CLOCK_WEIGHT, clockWeight);
@@ -1220,6 +1349,14 @@ public final class TrioSettings {
         b.putInt(Prefs.KEY_WIFI_SCALE, wifiScale);
         b.putBoolean(Prefs.KEY_TYPE_HIDE_ON_WIFI, typeHideOnWifi);
         b.putBoolean(Prefs.KEY_CHARGING_SHOWS_VALUE, chargingShowsValue);
+        b.putBoolean(Prefs.KEY_LOW_SHOWS_VALUE, lowShowsValue);
+        b.putBoolean(Prefs.KEY_SHADE_NATIVE, shadeNative);
+        b.putBoolean(Prefs.KEY_SHADE_DETAILS, shadeDetails);
+        b.putBoolean(Prefs.KEY_SHADE_POWER, shadePower);
+        b.putBoolean(Prefs.KEY_SHADE_TEMP, shadeTemp);
+        b.putBoolean(Prefs.KEY_CAPSULE_CENTERED, capsuleCentered);
+        b.putBoolean(Prefs.KEY_TYPE_ON_SIGNAL, typeOnSignal);
+        b.putBoolean(Prefs.KEY_INLINE_BOLT, inlineBolt);
         b.putString(Prefs.KEY_FONT_PATH, fontPath);
         b.putInt(Prefs.KEY_DOT_SCALE, dotScale);
         b.putString(Prefs.KEY_OUT_ORDER, Prefs.encodeOutOrder(outOrder));
@@ -1235,7 +1372,8 @@ public final class TrioSettings {
      * {@code TrioConfig}, which must not notify the listeners (and re-fold every
      * container) when the delayed read saw the same values the first one did -
      * but a full comparison is also what a snapshot type ought to answer.
-     */
+     */
+
     /**
      * Normalises a stored font path to a non-null string.
      *
@@ -1301,6 +1439,7 @@ public final class TrioSettings {
                 // the old number on the next recomposition.
                 && perfWeight == s.perfWeight
                 && glyphScale == s.glyphScale
+                && glyphDx == s.glyphDx && glyphDy == s.glyphDy && perfMargin == s.perfMargin
                 // The four capsule nudges, and the reason this defect was noticed at all:
                 // they were added to defaults(), from(), copy(), applyKeyFrom() and both
                 // bundle directions - the whole pipeline except this list - so the only
@@ -1323,6 +1462,7 @@ public final class TrioSettings {
                 && ringStroke == s.ringStroke
                 && arcStroke == s.arcStroke
                 && valueSize == s.valueSize
+                && valueEndSize == s.valueEndSize
                 && valueWeight == s.valueWeight
                 && clockSize == s.clockSize
                 && clockWeight == s.clockWeight
@@ -1337,6 +1477,14 @@ public final class TrioSettings {
                 && wifiScale == s.wifiScale
                 && typeHideOnWifi == s.typeHideOnWifi
                 && chargingShowsValue == s.chargingShowsValue
+                && lowShowsValue == s.lowShowsValue
+                && shadeNative == s.shadeNative
+                && shadeDetails == s.shadeDetails
+                && shadePower == s.shadePower
+                && shadeTemp == s.shadeTemp
+                && capsuleCentered == s.capsuleCentered
+                && typeOnSignal == s.typeOnSignal
+                && inlineBolt == s.inlineBolt
                 // Objects.equals, not ==: the font path is the one reference-typed
                 // field here, and == would compare identities. Two snapshots built
                 // from the same stored path hold different String instances, so a
@@ -1361,7 +1509,10 @@ public final class TrioSettings {
         h = h * 31 + (perfTemp ? 1 : 0);
         h = h * 31 + perfScale;
         h = h * 31 + perfWeight;
-        h = h * 31 + glyphScale;
+        h = h * 31 + Math.round(glyphScale * 2);
+        h = h * 31 + glyphDx;
+        h = h * 31 + glyphDy;
+        h = h * 31 + perfMargin;
         h = h * 31 + (perfTempChargingOnly ? 1 : 0);
         h = h * 31 + capsuleLeftDx;
         h = h * 31 + capsuleLeftDy;

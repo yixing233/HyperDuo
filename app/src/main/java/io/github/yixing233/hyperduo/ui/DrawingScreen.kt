@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -42,6 +44,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -138,6 +141,14 @@ import java.io.File
 
 /** Row rhythm inside the editor card, matching the rest of the settings screen. */
 private val DrawingItemMargin = PaddingValues(horizontal = 18.dp, vertical = 16.dp)
+
+/**
+ * Cap of the glyph preview. The preview is a square ([DrawingGlyph] lays itself out
+ * with aspectRatio(1f)), so it grows with whatever width it is given; the content
+ * column is already capped at [PageContentWidth], and this keeps the square below
+ * phone-landscape proportions even inside that column.
+ */
+private val DrawingGlyphWidth = 480.dp
 
 /**
  * Outline inks for the three zones.
@@ -279,7 +290,7 @@ private fun DrawingEditorCard(
     // The third under the finger, so the guide can outline what a press would open.
     var pressed by remember { mutableStateOf<TrioZones.Zone?>(null) }
     var scene by rememberSaveable { mutableStateOf(PreviewScene.Normal) }
-    var previewTheme by rememberSaveable { mutableStateOf(0) }
+    var previewTheme by rememberSaveable { mutableIntStateOf(0) }
     var lastSelection by remember { mutableStateOf<ZoneSelection?>(null) }
 
     val appearance = TrioAppearance.of(settings)
@@ -383,7 +394,10 @@ private fun DrawingEditorCard(
                     }
                 },
                 onEditBattery = { editing = TrioSettingsPart.Battery },
-                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .wrapContentWidth(Alignment.CenterHorizontally)
+                    .padding(top = 14.dp),
             )
 
             // The capsule container's shape, under Quick Edit because that is where the style
@@ -1640,6 +1654,11 @@ private fun DrawingGlyph(
 
     Box(
         modifier = modifier
+            // widthIn BEFORE the fill: fillMaxWidth(0.94f) pins min and max to 94%
+            // of what it is given, so capping after it would leave min above the cap.
+            // Placed first, the cap shrinks the width the fill works from - phone
+            // windows are below the cap and measure exactly as before.
+            .widthIn(max = DrawingGlyphWidth)
             .fillMaxWidth(0.94f)
             .aspectRatio(1f)
             .clip(RoundedCornerShape(16.dp))
@@ -1721,26 +1740,10 @@ private fun zoneLabelRes(zone: TrioZones.Zone, a: TrioAppearance): Int = when (z
         else R.string.drawing_hint_centre
     TrioZones.Zone.BOTTOM -> R.string.drawing_hint_bottom
     TrioZones.Zone.LEFT -> R.string.drawing_hint_left
+    TrioZones.Zone.MIDDLE -> R.string.drawing_hint_centre
 }
 
-/** The zones this arrangement shows, in tab order. All three styles have the same three. */
-/**
- * The zones this arrangement shows, in tab order.
- *
- * <p>The capsule has four cells - the two openings, its right-hand interior and its
- * left-hand interior - so it shows four. The ring and the rectangle have three, and
- * LEFT is not one of them: their interiors are single cells.
- */
-private fun zonesFor(a: TrioAppearance): List<TrioZones.Zone> =
-    if (a.capsule) {
-        // Four cells, clockwise from the top: the two openings and the interior
-        // split into a left and a right half. Spatially ordered rather than
-        // enum-ordered, so the strip reads the way the glyph is laid out.
-        listOf(TrioZones.Zone.TOP, TrioZones.Zone.LEFT, TrioZones.Zone.CENTRE,
-                TrioZones.Zone.BOTTOM)
-    } else {
-        listOf(TrioZones.Zone.TOP, TrioZones.Zone.CENTRE, TrioZones.Zone.BOTTOM)
-    }
+private fun zonesFor(a: TrioAppearance) = placementZones(a.capsule)
 
 /**
  * Says that the signal rows are drawn outside the ring, whatever this list holds.

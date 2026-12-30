@@ -55,11 +55,11 @@ if (![regex]::IsMatch($hooks,
 if (![regex]::IsMatch($hooks, 'TrioGeometry\.capHostWidthPx\(height\)')) {
     throw 'the icon view no longer asks the capsule for its host width'
 }
-# Only the capsule may be re-measured. A pass-through for the other two keeps
-# MIUI's own measurement standing, so this cannot move the ring or the rectangle.
-if (![regex]::IsMatch($hooks,
-        'if \(!a\.glyph \|\| !a\.capsule\) \{\s*\r?\n\s*return result;')) {
-    throw 'the icon re-measure is no longer gated on the capsule alone'
+# The capsule always needs its aspect ratio. A stock ring only needs extra
+# room above 100%, otherwise it must pass through untouched.
+if (!$hooks.Contains('(!a.capsule && growth == 1f)') -or
+    !$hooks.Contains('Math.round(view.getMeasuredHeight() * growth)')) {
+    throw 'host growth must be applied exactly once above 100%'
 }
 # Resolved on View, not on the icon class: Refl.method uses getDeclaredMethod,
 # which does not walk up the hierarchy, so asking the subclass returns null and
@@ -68,13 +68,6 @@ if (![regex]::IsMatch($hooks,
         'Refl\.method\(View\.class, "setMeasuredDimension",\s*\r?\n\s*int\.class, int\.class\)')) {
     throw 'setMeasuredDimension is no longer resolved on View itself'
 }
-# The width must NOT be scaled by the overall-size setting: that multiplier is
-# already applied to the drawing scale, so folding it in here as well would shrink
-# the ink by the square of the setting.
-if ([regex]::IsMatch($hooks, 'capHostWidthPx[\s\S]{0,500}glyphFit')) {
-    throw 'the host width is scaled by the overall-size setting as well as the drawing'
-}
-
 # The dot rows are drawn on the outline's own path, not on the stroke's inner
 # edge. The stroke straddles its path, so CAP_TOP IS the line's centre; adding
 # half a stroke - the obvious-looking thing - hangs the dots below the line they
@@ -110,7 +103,7 @@ if (!$maxStyle.Success -or $maxStyle.Groups[1].Value -ne 'CAPSULE') {
     throw 'MAX_TRIO_STYLE no longer reaches the capsule'
 }
 if (![regex]::IsMatch($settings,
-        'Prefs\.normalizeTrioStyle\(p\.getInt\(Prefs\.KEY_TRIO_STYLE, Prefs\.DEF_TRIO_STYLE\)\)')) {
+        'Prefs\.normalizeTrioStyle\(\s*p\.getInt\(Prefs\.KEY_TRIO_STYLE, Prefs\.DEF_TRIO_STYLE\)\)')) {
     throw 'the stored style no longer migrates retired configurations'
 }
 
@@ -238,14 +231,15 @@ final class CapsuleTest {
         // visible and quantifiable: at the stock width the glyph is 46px tall in a
         // 60px bar, and the whole point of the re-measure is that it stops being.
         final int wideW = TrioGeometry.capHostWidthPx(HOST_H);
+        final int wideH = TrioGeometry.capHostHeightPx(HOST_H);
         ok("the requested host is wider than the stock icon slot", wideW > HOST_W);
-        final BufferedImage wide = renderAt(cfg, wideW, HOST_H, 73, false, 3,
+        final BufferedImage wide = renderAt(cfg, wideW, wideH, 73, false, 3,
                 new int[] { 4, 3 }, "");
         final Stats w = stats(wide);
         ok("the widened host paints nothing outside itself",
-                w.minX >= 0 && w.minY >= 0 && w.maxX <= wideW - 1 && w.maxY <= HOST_H - 1);
-        // The host is now exactly the ink box's aspect, so BOTH axes bind at once
-        // and the glyph fills the bar's full height. That is the assertion the
+                w.minX >= 0 && w.minY >= 0 && w.maxX <= wideW - 1 && w.maxY <= wideH - 1);
+        // The taller host includes the two opening bands. The gauge itself
+        // still occupies the original height. That is the assertion the
         // stock-width host cannot make: there the height is left over.
         ok("and the glyph uses the host's full height", w.height() >= HOST_H - 2);
         ok("while still spanning its width", w.width() >= wideW - 2);
@@ -268,11 +262,11 @@ final class CapsuleTest {
         //
         // The row and the run both come from the geometry rather than from literal
         // pixels, because they move with the aspect ratio.
-        final int hostW = TrioGeometry.capHostWidthPx(HOST_H);
+        final int hostW = wideW;
         final float scale = HOST_H / TrioGeometry.CAP_INK_H;
-        final float tx = (hostW - TrioGeometry.CAP_INK_W * scale) / 2f
+        final float tx = (hostW - TrioGeometry.capInkW() * scale) / 2f
                 - TrioGeometry.CAP_INK_X * scale;
-        final float ty = (HOST_H - TrioGeometry.CAP_INK_H * scale) / 2f
+        final float ty = (wideH - TrioGeometry.CAP_INK_H * scale) / 2f
                 - TrioGeometry.CAP_INK_Y * scale;
         final int rowY = Math.round(ty + TrioGeometry.CAP_TOP * scale);
         final int runFrom = (int) Math.ceil(tx + TrioGeometry.capFlatLeft() * scale) + 2;
@@ -282,10 +276,10 @@ final class CapsuleTest {
 
         // Both renders at the same host and the same reading, differing only in the
         // mobile switch - that is the whole variable under test.
-        final BufferedImage broken = renderAt(cfg, hostW, HOST_H, 50, false, 0,
+        final BufferedImage broken = renderAt(cfg, hostW, wideH, 50, false, 0,
                 new int[] { 4, 4 }, "");
         cfg.showMobile = false;
-        final BufferedImage closed = renderAt(cfg, hostW, HOST_H, 50, false, 0,
+        final BufferedImage closed = renderAt(cfg, hostW, wideH, 50, false, 0,
                 new int[] { 4, 4 }, "");
         cfg.showMobile = true;
         final int closedLit = litColumns(closed, rowY, runFrom, runTo);
@@ -363,7 +357,7 @@ final class CapsuleTest {
         // And the straight runs the gap leaves have to still exist, or the cut
         // would swallow the shape's top and bottom edges entirely.
         ok("and the straight run survives the widest cut",
-                (TrioGeometry.CAP_DOT_CX - reach) - TrioGeometry.capFlatLeft() > 0f);
+                (TrioGeometry.capDotCx() - reach) - TrioGeometry.capFlatLeft() > 0f);
 
         // ---- the readings keep a margin from the outline's inner face ---------
         // The time sits in the left slot, right where the end cap curves back in
@@ -463,7 +457,7 @@ final class CapsuleTest {
         final boolean[][] lit = new boolean[7][];
         final int[] probeLevels = { 100, 85, 60, 50, 40, 10 };
         for (int i = 0; i < probeLevels.length; i++) {
-            lit[i] = segments(renderAt(cfg, wideW, HOST_H, probeLevels[i], true, 0,
+            lit[i] = segments(renderAt(cfg, wideW, wideH, probeLevels[i], true, 0,
                     new int[] { 4, 4 }, ""));
         }
         // Full: everything on.
@@ -682,16 +676,16 @@ final class CapsuleTest {
      * this reported every cap unlit at every level.
      */
     private static boolean[] segments(BufferedImage img) {
-        final float scale = Math.min(img.getWidth() / TrioGeometry.CAP_INK_W,
-                img.getHeight() / TrioGeometry.CAP_INK_H);
-        final float tx = (img.getWidth() - TrioGeometry.CAP_INK_W * scale) / 2f
+        final float scale = Math.min(img.getWidth() / TrioGeometry.capInkW(),
+                img.getHeight() / (TrioGeometry.CAP_INK_BOTTOM - TrioGeometry.CAP_INK_TOP));
+        final float tx = (img.getWidth() - TrioGeometry.capInkW() * scale) / 2f
                 - TrioGeometry.CAP_INK_X * scale;
         final float ty = (img.getHeight() - TrioGeometry.CAP_INK_H * scale) / 2f
                 - TrioGeometry.CAP_INK_Y * scale;
         final float reach = TrioGeometry.capDotReach();
 
-        final float gapLeft = TrioGeometry.CAP_DOT_CX - reach;
-        final float gapRight = TrioGeometry.CAP_DOT_CX + reach;
+        final float gapLeft = TrioGeometry.capDotCx() - reach;
+        final float gapRight = TrioGeometry.capDotCx() + reach;
         final float runLCx = (TrioGeometry.capFlatLeft() + gapLeft) * 0.5f;
         final float runRCx = (gapRight + TrioGeometry.capFlatRight()) * 0.5f;
         final float my = (TrioGeometry.CAP_TOP + TrioGeometry.CAP_BOTTOM) * 0.5f;
@@ -896,7 +890,7 @@ final class CapsuleTest {
         final float scale = TrioRenderer.inkScale(HOST_W, HOST_H, Prefs.STYLE_CAPSULE);
         final float designX = (TrioGeometry.capLeftCx(stroke)
                 + TrioGeometry.capRightCx(stroke)) * 0.5f;
-        final float tx = (HOST_W - TrioGeometry.CAP_INK_W * scale) / 2f
+        final float tx = (HOST_W - TrioGeometry.capInkW() * scale) / 2f
                 - TrioGeometry.CAP_INK_X * scale;
         return (tx + designX * scale) / HOST_W;
     }
@@ -933,6 +927,7 @@ $shared = @(
     (Join-Path $trio 'TrioSettings.java'),
     (Join-Path $trio 'TrioGeometry.java'),
     (Join-Path $trio 'TrioAppearance.java'),
+    (Join-Path $trio 'TrioZones.java'),
     (Join-Path $trio 'TrioRenderer.java'))
 $sources = $preview + $shared + @(Get-ChildItem -Recurse -Filter *.java $src |
     ForEach-Object { $_.FullName })

@@ -20,14 +20,20 @@
          drawing below API 33, so the older floor costs only the blur itself. -->
     <uses-sdk tools:overrideLibrary="top.yukonga.miuix.kmp.blur" />
 
+    <!-- Earlier releases use allowBackup and follow the system locale.
+         Android 12 reads dataExtractionRules and Android 13 reads localeConfig. -->
     <application
         android:name=".HyperDuoApp"
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
+        android:localeConfig="@xml/locales_config"
         android:roundIcon="@mipmap/ic_launcher"
         android:supportsRtl="true"
-        android:theme="@style/AppTheme">
+        android:theme="@style/AppTheme"
+        tools:targetApi="33">
 
         <meta-data
             android:name="xposedminversion"

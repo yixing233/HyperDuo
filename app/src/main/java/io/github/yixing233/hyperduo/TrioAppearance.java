@@ -149,7 +149,8 @@ public final class TrioAppearance {
      */
     public final boolean perfPower;
     /** The battery temperature is drawn in the same out-of-ring strip. */
-    public final boolean perfTemp;
+    public final boolean perfTemp;
+
     /** Drops the temperature unless a charger is attached; see {@link Prefs#KEY_PERF_TEMP_CHARGING_ONLY}. */
     public final boolean perfTempChargingOnly;
     /**
@@ -169,14 +170,9 @@ public final class TrioAppearance {
      * so the hooked side asks one object for both the size and the weight.
      */
     public final int perfWeight;
-    /**
-     * Overall size of the glyph, in percent of the fit the host box implies.
-     *
-     * <p>Shrink-only, so 100 is the largest value this can hold and the shipped
-     * look. The renderer multiplies its own scale by this; see
-     * {@code TrioRenderer.drawInto}.
-     */
-    public final int glyphScale;
+    /** Scale in percent, offsets in half dp and the readout gap in dp. */
+    public final float glyphScale;
+    public final int glyphDx, glyphDy, perfMargin;
 
     public final boolean roleColors;
     public final int criticalOnDark;
@@ -191,6 +187,8 @@ public final class TrioAppearance {
     public final int arcStroke;
     public final int trackAlpha;
     public final int valueSize;
+    /** The percentage's size in the ring's openings; see {@code TrioSettings.valueEndSize}. */
+    public final int valueEndSize;
     public final int valueWeight;
     /** Independent size and weight of the capsule or free-ring clock. */
     public final int clockSize;
@@ -235,6 +233,14 @@ public final class TrioAppearance {
     public final boolean typeHideOnWifi;
     /** While charging the ring centre shows the percentage; see {@link Prefs#KEY_CHARGING_SHOWS_VALUE}. */
     public final boolean chargingShowsValue;
+    public final boolean lowShowsValue;
+    public final boolean shadeNative;
+    public final boolean shadeDetails;
+    public final boolean shadePower;
+    public final boolean shadeTemp;
+    public final boolean capsuleCentered;
+    public final boolean typeOnSignal;
+    public final boolean inlineBolt;
     /**
      * Absolute path of the user's font file, or "" for the system face.
      *
@@ -298,13 +304,25 @@ public final class TrioAppearance {
         typeOutOfRing = c.mobileTypeMode == Prefs.MOBILE_TYPE_OUT_RING;
         typeHideOnWifi = c.typeHideOnWifi;
         chargingShowsValue = c.chargingShowsValue;
+        lowShowsValue = c.lowShowsValue;
+        shadeNative = c.shadeNative;
+        shadeDetails = c.shadeDetails;
+        shadePower = c.shadePower;
+        shadeTemp = c.shadeTemp;
+        capsuleCentered = c.capsuleCentered;
+        typeOnSignal = c.typeOnSignal;
+        inlineBolt = c.inlineBolt;
         fontPath = c.fontPath == null ? "" : c.fontPath;
         perfPower = c.perfPower;
-        perfTemp = c.perfTemp;
+        perfTemp = c.perfTemp;
+
         perfTempChargingOnly = c.perfTempChargingOnly;
         perfScale = c.perfScale;
         perfWeight = c.perfWeight;
         glyphScale = c.glyphScale;
+        glyphDx = c.glyphDx;
+        glyphDy = c.glyphDy;
+        perfMargin = c.perfMargin;
 
         roleColors = c.roleColors;
         criticalOnDark = c.criticalOnDark;
@@ -319,6 +337,7 @@ public final class TrioAppearance {
         arcStroke = c.arcStroke;
         trackAlpha = c.trackAlpha;
         valueSize = c.valueSize;
+        valueEndSize = c.valueEndSize;
         valueWeight = c.valueWeight;
         clockSize = c.clockSize;
         clockWeight = c.clockWeight;
@@ -371,7 +390,8 @@ public final class TrioAppearance {
      * in the current charge state and would grey a row out the moment the cable came out.
      */
     public boolean hasBolt() {
-        return hasRingPart(Prefs.PART_BOLT) || hasCapsulePart(Prefs.PART_BOLT);
+        return (ring && inlineBolt) || hasRingPart(Prefs.PART_BOLT)
+                || (capsule && hasCapsulePart(Prefs.PART_BOLT));
     }
 
     public boolean drawsBolt() {
@@ -383,24 +403,14 @@ public final class TrioAppearance {
                 || (capsule && hasCapsulePart(Prefs.PART_BOLT))
                 || (capsule && !anyPlacedInCapsule() && value);
     }
-    
+
     /** Whether the capsule's body holds this piece anywhere, left column included. */
     private boolean hasCapsulePart(int part) {
-        return capsuleParts().contains(part);
+        for (int[] chain : ringZones) if (contains(chain, part)) return true;
+        return false;
     }
-    
-    /** Every piece the capsule's four cells name, in the order they were placed. */
-    private java.util.Set<Integer> capsuleParts() {
-        final java.util.Set<Integer> out = new java.util.HashSet<>();
-        for (int[] chain : ringZones) {
-            for (int id : chain) {
-                out.add(id);
-            }
-        }
-        return out;
-    }
-    
-    /** True when no capsule cell holds anything, i.e. the shipped look is in force. */
+
+    /** An empty placement keeps the legacy capsule layout. */
     private boolean anyPlacedInCapsule() {
         for (int[] chain : ringZones) {
             if (chain.length > 0) {
@@ -421,11 +431,9 @@ public final class TrioAppearance {
     /**
      * Whether {@code part} appears anywhere in the layout, whatever its priority.
      *
-     * <p>This is the question the native-icon handoff needs: if a piece is placed at all,
-     * the module owns that reading and MIUI's own icon must stay folded - even on a frame
-     * where a higher-priority candidate is the one actually drawing that zone. Asking
-     * "is it drawn this frame" instead would make the native icon flicker in and out as
-     * the fallback chain moved.
+     * <p>This describes candidates, not ownership. A piece behind a drawable candidate
+     * has no ink this frame and must leave its native icon alone. The renderer and
+     * {@link #ownership} resolve that question from the same per-frame layout.
      */
     public boolean hasRingPart(int part) {
         for (int z = 0; z < Prefs.ZONE_COUNT; z++) {
@@ -477,42 +485,14 @@ public final class TrioAppearance {
         return ownsWifi() && wifiLevel >= 1;
     }
 
-    /**
-     * Whether the network type steps aside because Wi-Fi is up - decided per ARRANGEMENT.
-     *
-     * <p>Three cases, and they are not the same question:
-     *
-     * <ol>
-     *   <li><b>The arcs are handed back to MIUI</b> (Wi-Fi is nowhere in this arrangement).
-     *       The system draws its own Wi-Fi icon beside the glyph, so the arcs are not competing
-     *       with the label for the same space, and the label stays. Suppressing it here would
-     *       hide a reading for a Wi-Fi icon the module is not even drawing.</li>
-     *   <li><b>The type is outside the glyph</b> (the ring's own out-of-ring strip, or the
-     *       capsule's - see {@link #typeOutOfRing}). It then sits in the same strip the
-     *       system's Wi-Fi icon lands in, which is the crowding the option exists to fix, so
-     *       it goes.</li>
-     *   <li><b>Both are inside.</b> The arcs take priority, so the label yields - but only if
-     *       something else can take its band. A band left empty reads as a broken layout, so
-     *       when the label is the only candidate left for its zone it stays and the arcs keep
-     *       the slot they would have shared.</li>
-     * </ol>
-     *
-     * <p>Case 3 is per BAND, which is why it is answered by the caller: only the zone loop
-     * knows what else is queued behind the label. This method answers the first two.
-     *
-     * @param wifiConnected the live connection state - never the signal level, which is a
-     *   strength: 0 is a weak link and -1 also means "no reading"
-     */
+    /** Wi-Fi connectivity is independent of signal strength and who draws the arcs. */
     public boolean hidesTypeForWifi(boolean wifiConnected) {
-        if (!typeHideOnWifi || !wifiConnected) {
-            return false;
-        }
-        // Case 1: Wi-Fi is not ours in this arrangement, so there is nothing to make room for.
-        if (!ownsWifi()) {
-            return false;
-        }
-        // Case 2: outside the glyph, where the system icon already sits.
-        return typeOutOfRing;
+        return typeHideOnWifi && wifiConnected && ownsType();
+    }
+
+    /** Filter before slot arbitration so the next candidate can occupy the cell. */
+    String visibleType(String type, boolean wifiConnected) {
+        return type == null || hidesTypeForWifi(wifiConnected) ? "" : type;
     }
 
     /**
@@ -605,6 +585,28 @@ public final class TrioAppearance {
         return signalOutOfRing && stackedSignal;
     }
 
+    TrioAppearance forControlCenter(TrioSettings source) {
+        if (!shadeDetails && !shadeNative) return this;
+        TrioSettings copy = source.copy();
+        if (shadeDetails) {
+            copy.perfPower = shadePower;
+            copy.perfTemp = shadeTemp;
+            copy.perfTempChargingOnly = false;
+        }
+        if (shadeNative) {
+            copy.signalMode = Prefs.SIGNAL_OUT_RING;
+            copy.stackedSignal = true;
+            copy.dataSimOnly = false;
+            copy.trioStyle = Prefs.STYLE_RING;
+            copy.glyphDx = copy.glyphDy = 0;
+        }
+        return TrioAppearance.of(copy);
+    }
+
+    public boolean combinedSignal() {
+        return typeOnSignal && typeOutOfRing && stackedOut();
+    }
+
     /**
      * Whether MIUI's own mobile-signal slot has to be handed over, which is
      * exactly while this module draws that signal itself.
@@ -683,7 +685,7 @@ public final class TrioAppearance {
      * the canvas.
      */
     public float glyphFit() {
-        return Prefs.clamp(glyphScale, Prefs.MIN_GLYPH_SCALE, Prefs.MAX_GLYPH_SCALE) / 100f;
+        return Math.max(Prefs.MIN_GLYPH_SCALE, Math.min(glyphScale, Prefs.MAX_GLYPH_SCALE)) / 100f;
     }
 
     /** The same, for the reading: {@code perfScale} as a multiplier. */
@@ -703,6 +705,91 @@ public final class TrioAppearance {
         return Prefs.clamp(perfWeight, Prefs.MIN_PERF_WEIGHT, Prefs.MAX_PERF_WEIGHT);
     }
 
+    /**
+     * The native readings replaced on this frame, after all slot arbitration.
+     *
+     * <p>Candidate predicates above stay configuration-only: using this answer while
+     * selecting candidates would make the priority walk depend on its own result.
+     * The hooks instead ask here with the same readings the renderer receives.
+     */
+    public Ownership ownership(int level, boolean charging, int wifiLevel, String mobileType,
+                               int sims, boolean wifiConnected, boolean clockAvailable,
+                               boolean island) {
+        if (!glyph) {
+            return Ownership.NONE;
+        }
+        int parts = 0;
+        if (!island) {
+            if (capsule) {
+                final Capsule frame = capsule(level, charging, wifiLevel, mobileType, sims,
+                        wifiConnected);
+                parts = drawnParts(frame.parts, Prefs.ZONE_COUNT);
+                if (frame.dots) parts |= 1 << Prefs.PART_MOBILE;
+            } else if (rect) {
+                final Rect frame = rect(level, charging, wifiLevel, mobileType, sims, wifiConnected);
+                if (frame.wifi) parts |= 1 << Prefs.PART_WIFI;
+                if (frame.dots) parts |= 1 << Prefs.PART_MOBILE;
+                if (frame.bolt) parts |= 1 << Prefs.PART_BOLT;
+                if (frame.value) parts |= 1 << Prefs.PART_VALUE;
+                if (frame.type) parts |= 1 << Prefs.PART_TYPE;
+            } else {
+                final Ring frame = ring(level, charging, wifiLevel, mobileType, sims,
+                        wifiConnected);
+                parts = drawnParts(frame.parts, 3);
+                if (frame.inlineBolt) parts |= 1 << Prefs.PART_BOLT;
+                if ((parts & ((1 << Prefs.PART_SIM_1) | (1 << Prefs.PART_SIM_2))) != 0) {
+                    parts |= 1 << Prefs.PART_MOBILE;
+                }
+            }
+        }
+        // The island's existing signal fallback is a real module-owned view,
+        // even though the hidden glyph can no longer carry the placed rows.
+        final boolean outSignal = stackedOut() || (island && foldsMobile());
+        if (outSignal) parts |= 1 << Prefs.PART_MOBILE;
+        // An intentional hide must also suppress MIUI's copy of the label.
+        if (hidesTypeForWifi(wifiConnected)
+                || (typeOutOfRing && mobileType != null && !mobileType.isEmpty())) {
+            parts |= 1 << Prefs.PART_TYPE;
+        }
+        if (!clockAvailable) parts &= ~(1 << Prefs.PART_CLOCK);
+        return new Ownership(parts, outSignal);
+    }
+
+    /** One bit per actual occupant; the ring never draws the capsule's LEFT cell. */
+    private static int drawnParts(int[] parts, int count) {
+        int mask = 0;
+        for (int i = 0; i < count; i++) {
+            if (parts[i] != Prefs.PART_NONE) mask |= 1 << parts[i];
+        }
+        return mask;
+    }
+
+    /** Immutable handoff answer, small enough to compare before scheduling any UI work. */
+    public static final class Ownership {
+        public static final Ownership NONE = new Ownership(0, false);
+        public final boolean wifi;
+        public final boolean mobile;
+        public final boolean bolt;
+        public final boolean value;
+        public final boolean type;
+        public final boolean clock;
+        public final boolean outSignal;
+        public final int mask;
+
+        private Ownership(int parts, boolean outSignal) {
+            wifi = (parts & (1 << Prefs.PART_WIFI)) != 0;
+            mobile = (parts & (1 << Prefs.PART_MOBILE)) != 0;
+            bolt = (parts & (1 << Prefs.PART_BOLT)) != 0;
+            value = (parts & (1 << Prefs.PART_VALUE)) != 0;
+            type = (parts & (1 << Prefs.PART_TYPE)) != 0;
+            clock = (parts & (1 << Prefs.PART_CLOCK)) != 0;
+            this.outSignal = outSignal;
+            // The system exposes one mobile slot group, not one per placed SIM.
+            mask = (parts & ~((1 << Prefs.PART_SIM_1) | (1 << Prefs.PART_SIM_2)))
+                    | (outSignal ? 1 << Prefs.PART_COUNT : 0);
+        }
+    }
+
     /** The ring arrangement's slot assignment for one frame. */
     public Ring ring(int level, boolean charging, int wifiLevel, String mobileType, int sims) {
         return ring(level, charging, wifiLevel, mobileType, sims, wifiLevel >= 0);
@@ -717,12 +804,17 @@ public final class TrioAppearance {
      */
     public Ring ring(int level, boolean charging, int wifiLevel, String mobileType, int sims,
                      boolean wifiConnected) {
-        return new Ring(this, level, charging, wifiLevel, mobileType, sims, wifiConnected);
+        return new Ring(this, level, charging, wifiLevel, visibleType(mobileType, wifiConnected), sims);
     }
 
     /** The rectangular arrangement's slot assignment for one frame. */
     public Rect rect(int level, boolean charging, int wifiLevel, String mobileType, int sims) {
-        return new Rect(this, level, charging, wifiLevel, mobileType, sims);
+        return rect(level, charging, wifiLevel, mobileType, sims, wifiLevel >= 0);
+    }
+
+    public Rect rect(int level, boolean charging, int wifiLevel, String mobileType, int sims,
+                     boolean wifiConnected) {
+        return new Rect(this, level, charging, wifiLevel, visibleType(mobileType, wifiConnected), sims);
     }
 
     /** The capsule arrangement's slot assignment for one frame. */
@@ -734,7 +826,7 @@ public final class TrioAppearance {
     /** The same, told outright whether Wi-Fi is connected; see {@link #hidesTypeForWifi}. */
     public Capsule capsule(int level, boolean charging, int wifiLevel, String mobileType,
                            int sims, boolean wifiConnected) {
-        return new Capsule(this, level, charging, wifiLevel, mobileType, sims, wifiConnected);
+        return new Capsule(this, level, charging, wifiLevel, visibleType(mobileType, wifiConnected), sims);
     }
 
     /**
@@ -764,6 +856,7 @@ public final class TrioAppearance {
         /** The percentage is drawn at all. */
         public final boolean drawValue;
         public final boolean valueInCentre;
+        public final boolean inlineBolt;
         public final boolean valueInGap;
         /** The in-glyph network type is drawn, and where. */
         public final boolean typeInCentre;
@@ -859,18 +952,11 @@ public final class TrioAppearance {
          * had ever opened the editor.
          */
         private Ring(TrioAppearance a, int level, boolean charging, int wifiLevel,
-                     String mobileType, int sims, boolean wifiConnected) {
-            // ZONE_COUNT, not 3: the layout stores five sections now (three ring zones plus
-            // the capsule's two), and this array is indexed by Zone.ordinal. The ring only
-            // draws the first three; the rest resolve to PART_NONE because a ring install
-            // has nothing in them, and a ring never asks for them anyway.
+                     String mobileType, int sims) {
+            // Keep ordinal indexing for the editor. LEFT is capsule-only, even
+            // when a migrated configuration still has candidates in that cell.
             parts = new int[Prefs.ZONE_COUNT];
-            // The label yields to the arcs only when the arcs are OURS in this arrangement,
-            // the label is inside the glyph, and Wi-Fi is actually connected. See
-            // hidesTypeForWifi for why each of those matters; the per-band part - keeping a
-            // band filled - is decided inside firstDrawableInk.
-            final boolean yieldType = a.hidesTypeForWifi(wifiConnected);
-            for (int z = 0; z < Prefs.ZONE_COUNT; z++) {
+            for (int z = 0; z < 3; z++) {
                 // The zone draws the FIRST candidate that has something to show this frame.
                 //
                 // That is what makes the list a fallback chain rather than a stack: with
@@ -885,26 +971,22 @@ public final class TrioAppearance {
                 // can be reached from a broadcast that never went through a decode, so the
                 // refusal is enforced here rather than trusted to have arrived.
                 parts[z] = firstDrawableInk(a, a.ringZones[z], z,
-                        level, charging, wifiLevel, mobileType, yieldType);
+                        level, charging, wifiLevel, mobileType);
             }
-            // A charger puts the number in the middle, whatever the layout arranged there.
-            //
-            // An override of what this FRAME shows, not an edit to what is stored: the
-            // layout is the user's arrangement, and rewriting it on plug-in would then have
-            // to be undone on unplug - losing whatever had been there if the two ever
-            // disagreed. Resolved here, next to the other per-frame answers, so the drawing,
-            // the preview window and the settings screen all see the same centre.
-            //
-            // Only the centre: the openings are what the ring was opened for, and a mouth
-            // with something else in it would change the outline's shape as a side effect of
-            // a preference about a number.
-            if (charging && a.chargingShowsValue && level >= 0
-                    && parts[TrioZones.Zone.CENTRE.ordinal()] != Prefs.PART_VALUE) {
-                parts[TrioZones.Zone.CENTRE.ordinal()] = Prefs.PART_VALUE;
+            // Charging can force the number even without a placement. Low battery
+            // only promotes an enabled candidate in the centre for this frame.
+            final int centre = TrioZones.Zone.CENTRE.ordinal();
+            if (level >= 0 && ((charging && a.chargingShowsValue)
+                    || (a.lowShowsValue && a.value && level <= a.lowThreshold
+                        && contains(a.ringZones[centre], Prefs.PART_VALUE)))) {
+                parts[centre] = Prefs.PART_VALUE;
             }
-            wifi = drawWifi = a.wifiInk(wifiLevel);
-            bolt = charging && a.drawsBolt();
-            drawValue = a.ownsValue() && level >= 0;
+            final int drawn = drawnParts(parts, 3);
+            wifi = drawWifi = (drawn & (1 << Prefs.PART_WIFI)) != 0;
+            inlineBolt = charging && a.inlineBolt && parts[centre] == Prefs.PART_VALUE
+                    && (drawn & (1 << Prefs.PART_BOLT)) == 0;
+            bolt = inlineBolt || (drawn & (1 << Prefs.PART_BOLT)) != 0;
+            drawValue = (drawn & (1 << Prefs.PART_VALUE)) != 0;
             valueInCentre = parts[1] == Prefs.PART_VALUE;
             valueInGap = parts[0] == Prefs.PART_VALUE;
             wifiInGap = parts[0] == Prefs.PART_WIFI;
@@ -967,70 +1049,21 @@ public final class TrioAppearance {
     }
 
     /**
-     * Whether the bar's own clock has to step aside for this appearance.
-     *
-     * <p>True for the capsule or an assigned free-ring clock while drawing:
-     * those arrangements put the time inside the icon, so
-     * leaving the bar's clock visible would show the time twice. Turning the
-     * module off has to bring it back, which is why this follows the master
-     * switch and not just the style.
-     *
-     * <p>Stated as a rule rather than checked at the two call sites, so the
-     * renderer drawing the time and the hook hiding the bar's copy cannot
-     * disagree - the failure being either a duplicated clock or none at all.
+     * Keep the clock current even while it is a fallback. Ownership is resolved per frame.
      */
-    /**
-     * Whether the capsule's left cell is drawing the CLOCK on this frame.
-     *
-     * <p>An empty list is the shipped look, where that cell holds the clock. A list with
-     * entries resolves through the same priority walk the drawing uses, so a piece that
-     * has nothing to show does not count as having taken the cell - which is what keeps
-     * the bar's own clock alive when the chosen reading is unavailable.
-     */
-    private boolean leftCellDrawsClock() {
-        final int[] order = ringZones[TrioZones.Zone.LEFT.ordinal()];
-        if (order.length == 0) {
-            return true;
+    public boolean usesClock() {
+        if (!glyph || rect) return false;
+        if (capsule && !anyPlacedInCapsule()) return true;
+        final int count = capsule ? Prefs.ZONE_COUNT : 3;
+        for (int z = 0; z < count; z++) {
+            for (int id : ringZones[z]) {
+                if (id == Prefs.PART_CLOCK) return true;
+            }
         }
-        // Asked of the FIRST entry, not of a priority walk: this class is compiled on its
-        // own by several harnesses and has no TrioState to read live readings from. What
-        // it CAN answer is which piece the cell is trying to show, and the renderer -
-        // which does have the readings - falls back to the bar's clock when that
-        // piece turns out to have no ink.
-        final int wanted = order[0];
-        return wanted == Prefs.PART_CLOCK;
+        return false;
     }
 
-    public boolean hidesStatusClock() {
-        // The capsule hides the bar clock only while it is DRAWING the time. The left
-        // cell is the user's choice now, so a capsule that put something else there
-        // must leave the bar its clock - otherwise choosing Wi-Fi in that cell would
-        // simply delete the time from the phone.
-        // An EMPTY list means "nothing placed yet", which is the shipped look: the
-        // left cell draws the clock there too. That is why the empty case counts as
-        // the time rather than as nothing - reading it as nothing would bring the bar
-        // clock back beside a capsule that is still drawing the time, and the time
-        // would appear twice.
-        final int[] leftOrder = ringZones[TrioZones.Zone.LEFT.ordinal()];
-        // Whether the capsule is actually PUTTING INK in the left cell this frame, not
-        // whether the list names the clock. A short list can name a reading that has
-        // nothing to show - Wi-Fi with no connection, a type with no network - and
-        // hiding the bar clock in that case left the phone with no time at all. The
-        // rule is: the bar keeps its clock unless the capsule is really drawing one.
-        final boolean capsuleDrawsTheTime = capsule && leftCellDrawsClock();
-        return glyph && (capsuleDrawsTheTime || (ring && hasRingPart(Prefs.PART_CLOCK)));
-    }
-
-    /**
-     * Whether {@code part} has ink to draw on this frame, whatever cell it would go in.
-     *
-     * <p>Deliberately not "is this the right zone": placement is the caller's question, and
-     * this only answers "does this piece want to be drawn at all".
-     *
-     * <p>The three signal entries ask for {@link #ring} only because the per-card rows are
-     * ring slot occupants; the capsule draws its dot rows from {@link #dots}, not from a
-     * placed piece, so offering them there would name a slot it cannot fill.
-     */
+    /** Eligibility is shared by both slot-based layouts. */
     private static boolean hasInk(TrioAppearance a, int part, int level, boolean charging,
                                   int wifiLevel, String mobileType) {
         switch (part) {
@@ -1067,107 +1100,20 @@ public final class TrioAppearance {
     }
 
     /**
-     * The first entry of {@code order} that has ink on this frame, or {@link
-     * Prefs#PART_NONE}.
-     *
-     * <p>Skipping rather than stopping is the whole behaviour: a candidate whose own
-     * switch is off, or which has no reading to show, is simply passed over and the next
-     * one is tried. That is why a zone does not go blank when the top of its list happens
-     * to be a piece with nothing to draw.
-     *
-     * <p>Each condition is the same one that piece would test on its own - a percentage
-     * needs a level, the arcs need a signal, the bolt only exists while charging, and a
-     * card answers to its own switch - so a place's list cannot resurrect something the
-     * user switched off.
-     *
-     * <p>Lives on the outer class rather than in {@link Ring} because the capsule's cells
-     * need it too: both arrangements read a priority list per cell, and two copies of this
-     * rule would be two places for "what counts as ink" to drift apart.
-     */
-    private static int firstInk(TrioAppearance a, int[] order, int level,
-                                boolean charging, int wifiLevel, String mobileType) {
-        if (order == null) {
-            return Prefs.PART_NONE;
-        }
-        for (int i = 0; i < order.length; i++) {
-            if (hasInk(a, order[i], level, charging, wifiLevel, mobileType)) {
-                return order[i];
-            }
-        }
-        return Prefs.PART_NONE;
-    }
-
-    /**
-     * The same, for one band of the ring, where a piece can also be refused by
-     * {@link Prefs#zoneAccepts(int, int)}.
-     *
-     * <p>A layout stored before that rule existed can still name a signal row in the middle
-     * band, and decoding repairs it - but the drawing has to be right on its own too: it is
-     * what the hooked process runs, it is reachable from a broadcast that never went through
-     * a decode, and a band's occupant is otherwise decided by this one loop. So a refused
-     * candidate is passed over exactly as a switched-off one is, and the fallback behind it
-     * takes the band.
-     *
-     * <p>Asked of {@code Prefs} rather than of {@code TrioZones} on purpose: this class is
-     * compiled on its own by several harnesses, and it already has no dependency on the
-     * editor's geometry. The rule is the same one either way - {@code TrioZones} defers to
-     * the same method.
-     *
-     * <p>Passing the refused candidate instead would draw the very thing the rule exists to
-     * prevent; leaving the band blank would contradict the list the user can see in the
-     * priority editor.
+     * Skip unavailable or misplaced items, including unsupported entries in legacy layouts.
      */
     private static int firstDrawableInk(TrioAppearance a, int[] order, int band,
                                         int level, boolean charging, int wifiLevel,
                                         String mobileType) {
-        return firstDrawableInk(a, order, band, level, charging, wifiLevel, mobileType, false);
-    }
-
-    /**
-     * The same, told whether the arcs are up and should displace the type label.
-     *
-     * <p>When {@code yieldType} is set and the type is the candidate reached, it is skipped -
-     * but only if another entry behind it can draw. The band is the user's arrangement made
-     * visible; leaving it blank because the piece that would have filled it stepped aside is
-     * worse than the crowding the step-aside was for. With nothing behind it the label stays,
-     * which is the "keep the band filled" case of the feature.
-     */
-    private static int firstDrawableInk(TrioAppearance a, int[] order, int band,
-                                        int level, boolean charging, int wifiLevel,
-                                        String mobileType, boolean yieldType) {
-        if (order == null) {
-            return Prefs.PART_NONE;
-        }
-        for (int i = 0; i < order.length; i++) {
-            final int id = order[i];
-            if (!Prefs.zoneAccepts(band, id)) {
-                continue;
+        if (order != null) {
+            for (int id : order) {
+                if (Prefs.zoneAccepts(band, id)
+                        && hasInk(a, id, level, charging, wifiLevel, mobileType)) {
+                    return id;
+                }
             }
-            if (!hasInk(a, id, level, charging, wifiLevel, mobileType)) {
-                continue;
-            }
-            if (yieldType && id == Prefs.PART_TYPE
-                    && hasDrawableBehind(a, order, i + 1, band, level, charging, wifiLevel,
-                            mobileType)) {
-                continue;
-            }
-            return id;
         }
         return Prefs.PART_NONE;
-    }
-
-    /** Whether any entry from {@code from} on can occupy {@code band} this frame. */
-    private static boolean hasDrawableBehind(TrioAppearance a, int[] order, int from, int band,
-                                             int level, boolean charging, int wifiLevel,
-                                             String mobileType) {
-        for (int i = from; i < order.length; i++) {
-            final int id = order[i];
-            if (Prefs.zoneAccepts(band, id)
-                    && hasInk(a, id, level, charging, wifiLevel, mobileType)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     /**
@@ -1230,6 +1176,7 @@ public final class TrioAppearance {
          * openings are independent, so a user can draw SIM 1 at the top and nothing below.
          */
         public final boolean[] dotBands;
+        public final int topSignal, bottomSignal;
         /**
          * Per-cell occupants, indexed by {@link TrioZones.Zone#ordinal}, or
          * {@code PART_NONE} for a cell that draws nothing.
@@ -1237,53 +1184,27 @@ public final class TrioAppearance {
         public final int[] parts;
 
         private Capsule(TrioAppearance a, int level, boolean charging, int wifiLevel,
-                        String mobileType, int sims, boolean wifiConnected) {
+                        String mobileType, int sims) {
             parts = new int[Prefs.ZONE_COUNT];
             dotBands = new boolean[Prefs.ZONE_COUNT];
 
             // Every band is a real cell now: the two openings hold either a reading or a dot
             // row, and only the interior is a reading's alone.
-            // See hidesTypeForWifi: the label yields only when the arcs are ours here, the
-            // label is inside the glyph, and Wi-Fi is really connected. Whether the band then
-            // stays filled is decided per zone inside firstDrawableInk.
-            final boolean yieldType = a.hidesTypeForWifi(wifiConnected);
             for (TrioZones.Zone band : TrioZones.Zone.values()) {
-                // The capsule reads FOUR cells: the three bands plus the left column, which
-            // is the layout's LEFT section. It used to be a key of its own, which is
-            // why this loop ran over the three bands only and the drawing dispatched the
-            // left column separately.
-            parts[band.ordinal()] = firstDrawableInk(a, a.ringZones[band.ordinal()],
-                        band.ordinal(), level, charging, wifiLevel, mobileType, yieldType);
+                parts[band.ordinal()] = firstDrawableInk(a, a.ringZones[band.ordinal()],
+                        band.ordinal(), level, charging, wifiLevel, mobileType);
             }
             for (TrioZones.Zone band : TrioZones.Zone.values()) {
                 dotBands[band.ordinal()] = isDotRow(parts[band.ordinal()]);
             }
 
-            // The left column comes from the layout's own section. The legacy
-            // capsule_left key is consulted only when that section is empty, so an
-            // install that set the column through the old control keeps its choice
-            // and the layout becomes the single source once the user picks something.
-            // From the layout, by the same priority rule the bands use: the first
-            // candidate that has ink this frame wins, the ones behind it are fallbacks.
-            //
-            // What it must NOT do is fall back to the old stand-alone capsule_left key -
-            // which is what it used to do when the list was empty. That key is never
-            // updated by the ordering rows, so the cell kept drawing whatever it held
-            // (Wi-Fi, in practice) no matter what the list said, and the preview looked
-            // stuck.
-            parts[TrioZones.Zone.LEFT.ordinal()] = firstInk(
-                    a, a.ringZones[TrioZones.Zone.LEFT.ordinal()],
-                    level, charging, wifiLevel, mobileType);
             // "Has the user placed anything at all?" - which decides whether the
             // shipped look is used. The LEFT cell counts only when the LAYOUT named
             // something there: a cell filled from the list is a placement, while the
             // clock this class puts there for an untouched install is not. Getting that
             // distinction wrong is what made the cell ignore the list and draw the
             // clock whatever the user picked.
-            final boolean anyPlaced = anyPlacedExceptLeft(parts)
-                    || a.ringZones[TrioZones.Zone.LEFT.ordinal()].length > 0
-                    || dotBands[TrioZones.Zone.TOP.ordinal()]
-                    || dotBands[TrioZones.Zone.BOTTOM.ordinal()];
+            final boolean anyPlaced = a.anyPlacedInCapsule();
             if (!anyPlaced) {
                 // Nothing has ever been placed: behave exactly as before these cells existed,
                 // so an upgrading install looks unchanged. The clock is fixed either way.
@@ -1313,6 +1234,8 @@ public final class TrioAppearance {
                 parts[TrioZones.Zone.LEFT.ordinal()] = Prefs.PART_CLOCK;
             }
 
+            topSignal = parts[TrioZones.Zone.TOP.ordinal()];
+            bottomSignal = parts[TrioZones.Zone.BOTTOM.ordinal()];
             // A band that holds a dot row draws the row, not a reading: the row IS that band's
             // piece. Clearing `parts` for it keeps the two answers from both claiming the band.
             for (TrioZones.Zone band : TrioZones.Zone.values()) {
@@ -1324,22 +1247,11 @@ public final class TrioAppearance {
             dots = dotBands[TrioZones.Zone.TOP.ordinal()]
                     || dotBands[TrioZones.Zone.BOTTOM.ordinal()];
             dual = a.dualSimRows(false, charging, sims);
-            // The left column counts as a cell here. These four flags answer "does this
-            // piece have ink anywhere in the capsule on this frame", and the outline
-            // gap, the charged-fraction pass and the drawing all read them: leaving the
-            // left column out meant a piece placed there reported no ink, so nothing
-            // was drawn - the column looked simply empty (issues 44 and 47).
-            final int leftPart = parts[TrioZones.Zone.LEFT.ordinal()];
-            final boolean leftWifi = leftPart == Prefs.PART_WIFI;
-            final boolean leftValue = leftPart == Prefs.PART_VALUE;
-            final boolean leftType = leftPart == Prefs.PART_TYPE;
-            final boolean leftBolt = leftPart == Prefs.PART_BOLT;
-            bolt = contains(parts, Prefs.PART_BOLT) || leftBolt;
-            wifi = contains(parts, Prefs.PART_WIFI) || leftWifi;
-            value = contains(parts, Prefs.PART_VALUE) || leftValue;
-            type = contains(parts, Prefs.PART_TYPE) || leftType;
-            // The clock is not a placement: it is always drawn, in its own column.
-            clock = true;
+            bolt = contains(parts, Prefs.PART_BOLT);
+            wifi = contains(parts, Prefs.PART_WIFI);
+            value = contains(parts, Prefs.PART_VALUE);
+            type = contains(parts, Prefs.PART_TYPE);
+            clock = contains(parts, Prefs.PART_CLOCK);
         }
 
         /** Whether {@code band} carries a row of level dots. */
@@ -1353,32 +1265,12 @@ public final class TrioAppearance {
                     || id == Prefs.PART_MOBILE;
         }
 
-        /** As {@link #anyPlaced}, ignoring the capsule's LEFT cell. */
-    private static boolean anyPlacedExceptLeft(int[] ids) {
-        for (TrioZones.Zone zone : TrioZones.Zone.values()) {
-            if (zone != TrioZones.Zone.LEFT && ids[zone.ordinal()] != Prefs.PART_NONE) {
-                return true;
-            }
-        }
-        return false;
     }
 
-    private static boolean anyPlaced(int[] ids) {
-            for (int id : ids) {
-                if (id != Prefs.PART_NONE) {
-                    return true;
-                }
-            }
-            return false;
+    private static boolean contains(int[] ids, int id) {
+        for (int existing : ids) {
+            if (existing == id) return true;
         }
-
-        private static boolean contains(int[] ids, int id) {
-            for (int existing : ids) {
-                if (existing == id) {
-                    return true;
-                }
-            }
-            return false;
-        }
+        return false;
     }
 }

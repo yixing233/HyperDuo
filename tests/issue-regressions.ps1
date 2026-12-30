@@ -182,7 +182,7 @@ final class TrioState {
  static int sWifiLevel=-1,sMobileLevel=-1,sDataSlot=0; static boolean sWifiPresent,sIslandHideBattery;
  static String sMobileType=""; static int[] sSlotLevels={-1,-1}; static int nextLevel=2,polls;
  static long sSimsDueAt; static final long SIMS_INTERVAL_MS=2000; static final int SIM_SLOTS=2,DEFAULT_FOREGROUND=0xFF000000;
- static Object sContext;
+ static Object sApplicationContext;
  static void ensureFields(Class<?> c){} static void resolvePending(Object r){} static Object resourcesOf(View v){return null;}
  static void sampleSims(Object c){polls++;sSlotLevels=new int[]{nextLevel,-1};}
  void noteTint(int ink){} boolean nightMode(){return false;}
@@ -208,13 +208,16 @@ final class TrioHooks {
  static final Map<String,XposedInterface.Hooker> hooks=new HashMap<>();
  static XposedInterface.Hooker tintHook;
  static XposedModule sModule=new XposedModule();
- static View sStatusClock; static java.lang.reflect.Method sClockSetter; static boolean sClockHidden;
+ static java.lang.ref.WeakReference<View> sStatusClock; static java.lang.reflect.Method sClockSetter; static boolean sClockHidden;
  static boolean covered,island; static View bar;
  static void log(int level,String msg){} static void log(XposedModule m,String msg){}
  static void nudgeHosts(){} static void invalidateHosts(){}
  static Object statusIconContainer(){return null;} static View statusBarView(){return bar;}
  static boolean isStatusBarHost(View v){return true;}
  static boolean barCovered(){return covered;} static boolean islandHideBattery(){return island;}
+ static TrioAppearance.Ownership ownership(){
+  return TrioConfig.appearance().ownership(73,false,3,"5GA",1,true,true,island);
+ }
  static View batteryContainerOf(View v){return (View)v.getParent();}
  static View rowOf(View v){return batteryContainerOf(v);}
  static View hostIn(ViewGroup row){return row.host;}
@@ -322,6 +325,30 @@ public class IssueRegressionTest {
   ok("a live Wi-Fi reading still names the arcs",TrioZones.occupant(TrioZones.Zone.CENTRE,TrioAppearance.of(s),79,false,3,"5G",2)==TrioZones.Part.WIFI);
   s.showWifi=false;
   ok("the Wi-Fi switch still controls live arcs",TrioZones.occupant(TrioZones.Zone.CENTRE,TrioAppearance.of(s),79,false,3,"5G",2)==null);
+  s.enabled=true;s.mobileTypeMode=Prefs.MOBILE_TYPE_IN_RING;s.showValue=true;
+  s.ringZones=Prefs.decodeLayout("5|3||");
+  for(int level:new int[]{-1,0,3}){
+   s.typeHideOnWifi=true;
+   TrioAppearance a=TrioAppearance.of(s);
+   ok("native Wi-Fi hides a lone type",a.ring(79,false,level,"5G",1,true).parts[0]==Prefs.PART_NONE);
+   ok("disconnect restores type even with stale strength",a.ring(79,false,level,"5G",1,false).parts[0]==Prefs.PART_TYPE);
+   ok("no native 5G leak",a.ownership(79,false,level,"5G",1,true,true,false).type);
+   s.typeHideOnWifi=false;
+   ok("opt out",TrioAppearance.of(s).ring(79,false,level,"5G",1,true).parts[0]==Prefs.PART_TYPE);
+  }
+  s.typeHideOnWifi=s.showWifi=true;
+  s.ringZones=Prefs.decodeLayout("5,1|3||");
+  ok("arcs take over after hiding",TrioAppearance.of(s).ring(79,false,3,"5G",1,true).parts[0]==Prefs.PART_WIFI);
+  s.trioStyle=Prefs.STYLE_CAPSULE;s.ringZones=Prefs.decodeLayout("|3||5");
+  TrioAppearance cap=TrioAppearance.of(s);
+  ok("capsule left follows connectivity",!cap.capsule(79,false,0,"5G",1,true).type
+      && cap.capsule(79,false,0,"5G",1,false).type);
+  s.mobileTypeMode=Prefs.MOBILE_TYPE_OUT_RING;
+  TrioAppearance out=TrioAppearance.of(s);
+  ok("outside label disappears and restores",out.visibleType("5G",true).isEmpty()
+      && out.visibleType("5G",false).equals("5G"));
+  s.mobileTypeMode=Prefs.MOBILE_TYPE_OFF;
+  ok("system type handed back when disabled",!TrioAppearance.of(s).ownership(79,false,3,"5G",1,true,true,false).type);
  }
  static void clear() {
   for(int style:new int[]{Prefs.STYLE_RING,Prefs.STYLE_RECT}) {
@@ -331,7 +358,7 @@ public class IssueRegressionTest {
    // LEFT is the capsule's fourth cell; the ring and the rectangle have three.
    // Asserting a clear on a cell an arrangement does not have would be asserting
    // a shape it was never given, so the suite skips it there.
-   if(zone==TrioZones.Zone.LEFT && style!=Prefs.STYLE_CAPSULE) { continue; }
+   if(zone.ordinal()>=3 && style!=Prefs.STYLE_CAPSULE) { continue; }
     TrioZones.Assignment a=TrioZones.assign(zone,style==Prefs.STYLE_RECT,null,s,2);
     ok("zone can be cleared "+style+"/"+zone,a!=null);
     for(boolean charging:new boolean[]{false,true})for(int wifi:new int[]{-1,3}) {
@@ -404,7 +431,7 @@ public class IssueRegressionTest {
   public void setMultiTaskVisibility(int visibility){calls++;if(fail){fail=false;throw new IllegalStateException("transient clock setter failure");}value=visibility;}
  }
  static void clock()throws Exception {
-  NativeClock clock=new NativeClock();TrioHooks.sStatusClock=clock;
+  NativeClock clock=new NativeClock();TrioHooks.sStatusClock=new java.lang.ref.WeakReference<>(clock);
   TrioHooks.sClockSetter=NativeClock.class.getDeclaredMethod("setMultiTaskVisibility",int.class);
   TrioHooks.sClockSetter.setAccessible(true);TrioHooks.sClockHidden=false;
   TrioConfig.settings=TrioSettings.defaults();TrioConfig.settings.trioStyle=Prefs.STYLE_CAPSULE;
@@ -425,15 +452,17 @@ public class IssueRegressionTest {
    TrioConfig.settings.enabled=true;
    TrioConfig.settings.ringZones=new int[][]{{},{},{},{Prefs.PART_CLOCK}};
    ok("a capsule whose left cell holds the clock hides the bar clock",
-      TrioConfig.appearance().hidesStatusClock());
+      TrioHooks.ownership().clock);
    TrioConfig.settings.ringZones=new int[][]{{},{},{},{Prefs.PART_WIFI}};
    ok("a left cell of Wi-Fi leaves the bar clock alone",
-      !TrioConfig.appearance().hidesStatusClock());
+      !TrioHooks.ownership().clock);
    TrioConfig.settings.ringZones=new int[][]{{},{},{},{Prefs.PART_VALUE}};
-   ok("so does the percentage",!TrioConfig.appearance().hidesStatusClock());
+   ok("so does the percentage",!TrioHooks.ownership().clock);
    TrioConfig.settings.ringZones=new int[][]{{},{},{},{}};
    ok("an empty left list is the shipped look and keeps the clock",
-      TrioConfig.appearance().hidesStatusClock());
+      TrioHooks.ownership().clock);
+   TrioConfig.settings.ringZones=new int[][]{{},{Prefs.PART_VALUE},{},{}};
+   ok("an empty left column in a custom layout keeps native time",!TrioHooks.ownership().clock);
    TrioConfig.settings.ringZones=new int[][]{{},{},{},{Prefs.PART_CLOCK,Prefs.PART_VALUE}};
    ok("the left cell draws its first entry",
       TrioConfig.appearance().capsule(73,false,3,"5GA",1)
@@ -560,13 +589,13 @@ public class IssueRegressionTest {
   int[][] once=TrioZones.repairRingLayout(Prefs.decodeLayout("|7|1"));
   ok("repairing a repaired layout changes nothing",
      Arrays.deepEquals(once,TrioZones.repairRingLayout(once)));
-  // The other two arrangements have no such band, so their middle keeps everything.
+  // Capsule signal rows have a baseline only at the top and bottom.
   for(int style:new int[]{Prefs.STYLE_RECT,Prefs.STYLE_CAPSULE}) {
    TrioSettings s=TrioSettings.defaults();s.trioStyle=style;
    for(TrioZones.Part row:new TrioZones.Part[]{
        TrioZones.Part.MOBILE,TrioZones.Part.SIM_1,TrioZones.Part.SIM_2}) {
-    ok("style "+style+" keeps "+row+" in its middle",
-       TrioZones.accepts(TrioZones.Zone.CENTRE,row,s));
+    ok("style "+style+" accepts "+row+" only where it can draw",
+       TrioZones.accepts(TrioZones.Zone.CENTRE,row,s)==(style==Prefs.STYLE_RECT));
    }
   }
  }
@@ -856,8 +885,8 @@ public class IssueRegressionTest {
   {
    TrioSettings s=TrioSettings.defaults();
    s.trioStyle=Prefs.STYLE_CAPSULE;
-   ok("the capsule still refuses to place the clock",
-      TrioZones.assign(TrioZones.Zone.TOP,false,TrioZones.Part.CLOCK,s,2)==null);
+   ok("the capsule can place the clock in its new centre",
+      TrioZones.assign(TrioZones.Zone.MIDDLE,false,TrioZones.Part.CLOCK,s,2)!=null);
    ok("the capsule answers hasSlots",TrioZones.hasSlots(s));
    TrioSettings rect=s.copy();rect.trioStyle=Prefs.STYLE_RECT;
    ok("the rectangle has no bands",!TrioZones.hasSlots(rect));
@@ -930,7 +959,7 @@ public class IssueRegressionTest {
   * switches, so setting up one silently reconfigured the other: placing the percentage in the
   * ring's middle and then switching to the capsule emptied one of the two. The fix moves the
   * component keys to a per-arrangement name (`show_wifi` for the ring, `show_wifi@capsule` for
-  * the capsule) while leaving every size, weight and colour shared.
+  * the capsule), including clock typography and component sizes.
   *
   * <p>Three claims: the keys map as intended, an existing install inherits its ring values into
   * the capsule rather than getting defaults, and an edit to either arrangement leaves the other
@@ -947,14 +976,33 @@ public class IssueRegressionTest {
   ok("the layout is per arrangement",
      Prefs.styledKey(Prefs.KEY_RING_LAYOUT,Prefs.STYLE_CAPSULE)
         .equals(Prefs.KEY_RING_LAYOUT+Prefs.STYLE_SUFFIX));
-  // Appearance is NOT per arrangement: a user who chose 40pt digits wants them in both.
+  // Text and component geometry follow the layout, overall glyph scale is shared.
   for(String key:new String[]{Prefs.KEY_RING_STROKE,Prefs.KEY_VALUE_SIZE,
-      Prefs.KEY_TYPE_WEIGHT,Prefs.KEY_DOT_SCALE,Prefs.KEY_GLYPH_SCALE}) {
-   ok("appearance stays shared: "+key,
-      Prefs.styledKey(key,Prefs.STYLE_CAPSULE).equals(key));
+      Prefs.KEY_CLOCK_SIZE,Prefs.KEY_CLOCK_WEIGHT,Prefs.KEY_TYPE_WEIGHT,Prefs.KEY_DOT_SCALE}) {
+   ok("component geometry follows the layout: "+key,
+      Prefs.styledKey(key,Prefs.STYLE_CAPSULE).equals(key+Prefs.STYLE_SUFFIX)
+      && Prefs.styledKey(key,Prefs.STYLE_RING).equals(key));
   }
+  ok("glyph scale stays shared",
+     Prefs.styledKey(Prefs.KEY_GLYPH_SCALE,Prefs.STYLE_CAPSULE).equals(Prefs.KEY_GLYPH_SCALE));
   ok("the base of a suffixed key is recovered",
      Prefs.styledBase(Prefs.KEY_RING_LAYOUT+Prefs.STYLE_SUFFIX).equals(Prefs.KEY_RING_LAYOUT));
+
+  // #66 and #68: disk reads share the UI and broadcast limits.
+  {
+   Map prefs=new Map();
+   prefs.m.put(Prefs.KEY_LOW_SHOWS_VALUE,true);
+   prefs.m.put(Prefs.KEY_LOW_THRESHOLD,37);
+   for(String key:new String[]{Prefs.KEY_TYPE_SIZE,Prefs.KEY_CLOCK_SIZE,Prefs.KEY_VALUE_SIZE}) {
+    prefs.m.put(key,999);
+    prefs.m.put(Prefs.styledKey(key,Prefs.STYLE_CAPSULE),999);
+   }
+   TrioSettings ring=TrioSettings.from(prefs,3f,Prefs.STYLE_RING);
+   TrioSettings cap=TrioSettings.from(prefs,3f,Prefs.STYLE_CAPSULE);
+   ok("ring reads the low battery policy",ring.lowShowsValue && ring.lowThreshold==37);
+   ok("ring size limits on disk",ring.typeSize==64 && ring.clockSize==64 && ring.valueSize==80);
+   ok("capsule size limits on disk",cap.typeSize==80 && cap.clockSize==80 && cap.valueSize==80);
+  }
 
   // 2. Migration: an install that only ever had ring values hands them to the capsule.
   {
@@ -973,15 +1021,18 @@ public class IssueRegressionTest {
    Map prefs=new Map();
    prefs.m.put(Prefs.KEY_SHOW_WIFI,true);
    prefs.m.put(Prefs.KEY_RING_LAYOUT,"1|3|");
+   prefs.m.put(Prefs.KEY_CLOCK_SIZE,32);
    // The user switches to the capsule and edits it.
    prefs.m.put(Prefs.styledKey(Prefs.KEY_SHOW_WIFI,Prefs.STYLE_CAPSULE),false);
    prefs.m.put(Prefs.styledKey(Prefs.KEY_RING_LAYOUT,Prefs.STYLE_CAPSULE),"||1");
+   prefs.m.put(Prefs.styledKey(Prefs.KEY_CLOCK_SIZE,Prefs.STYLE_CAPSULE),40);
    TrioSettings capsule=TrioSettings.from(prefs,3f,Prefs.STYLE_CAPSULE);
    ok("the capsule reads its own switch",!capsule.showWifi);
    ok("the capsule reads its own layout",
       java.util.Arrays.equals(capsule.ringZones[2],new int[]{Prefs.PART_WIFI}));
    TrioSettings ring=TrioSettings.from(prefs,3f,Prefs.STYLE_RING);
    ok("the ring kept its switch after a capsule edit",ring.showWifi);
+   ok("each layout reloads its own clock size",ring.clockSize==32 && capsule.clockSize==40);
    ok("the ring kept its layout after a capsule edit",
       java.util.Arrays.equals(ring.ringZones[0],new int[]{Prefs.PART_WIFI}));
    ok("and the capsule layout did not leak upward",ring.ringZones[2].length==0);
@@ -1525,20 +1576,12 @@ $rend = [IO.File]::ReadAllText((Join-Path $trio 'TrioRenderer.java'))
 if ($rend -match 'typeHideOnWifi && wifiLevel') {
     throw 'the suppression tests the signal level again, so a weak link brings the label back'
 }
-if ($appea -notmatch 'typeHideOnWifi \|\| !wifiConnected') {
-    throw 'the arrangement rule no longer gates on the switch and the connection'
-}
 if ($rend -notmatch 'wifiConnected\)') { throw 'drawInto lost the connection parameter' }
-Write-Output 'PASS: the suppression keys on connectivity, not on signal strength'
-# The suppression is decided per ARRANGEMENT and per BAND now, not by blanking the string at
-# the draw entry. Blanking it there pre-empted the layout questions: which zone the label was
-# in, what else was queued there, whether the arcs were even ours.
-if ($rend -match 'typeHideOnWifi && wifiConnected') {
-    throw 'the draw entry blanks the label again, so the per-band rule cannot run'
+$hooksSource = [IO.File]::ReadAllText((Join-Path $trio 'TrioHooks.java'))
+if ($hooksSource -notmatch 'visibleType\(TrioState.sMobileType, TrioState.sWifiPresent\)') {
+    throw 'the outside label bypasses the live connection rule'
 }
-if ($appea -notmatch 'public boolean hidesTypeForWifi') { throw 'the arrangement rule is gone' }
-if ($appea -notmatch 'hasDrawableBehind') { throw 'the keep-the-band-filled rule is gone' }
-Write-Output 'PASS: the suppression is decided per arrangement and per band'
+Write-Output 'PASS: outside label shares the connectivity rule exercised in wifi'
 # These pins check the Compose bridge only; recogniser timing and dialog rendering
 # still require Android. The runtime occupant used here is executed in wifi/clear.
 #

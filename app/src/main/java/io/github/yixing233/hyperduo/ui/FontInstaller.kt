@@ -86,11 +86,9 @@ internal object FontInstaller {
                     writeVerified(stream, target)?.let { why ->
                         return@withContext Result.Failed(why)
                     }
-                    // The hooked process runs as a different uid, so the default
-                    // permissions of a freshly written file are not enough on
-                    // their own.
+                    // SystemUI opens this exact path from a different UID. It needs
+                    // file access and directory traversal, not a directory listing.
                     target.setReadable(WORLD_READ, false)
-                    dir.setReadable(WORLD_READ, false)
                     dir.setExecutable(true, false)
                     Result.Installed(target.absolutePath, name)
                 }

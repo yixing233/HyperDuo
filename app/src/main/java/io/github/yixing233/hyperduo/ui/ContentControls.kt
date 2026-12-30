@@ -42,6 +42,8 @@ internal enum class ContentControl(val owner: TrioSettingsPart) {
     /** Master switch, then layout: both decide what exists at all. */
     Enabled(TrioSettingsPart.Appearance),
     Style(TrioSettingsPart.Appearance),
+    ShadeNative(TrioSettingsPart.Appearance),
+    ShadeDetails(TrioSettingsPart.Appearance),
     // --- per component: its own switch ----------------------------------------
     Wifi(TrioSettingsPart.Wifi),
     /**
@@ -68,6 +70,7 @@ internal enum class ContentControl(val owner: TrioSettingsPart) {
     Value(TrioSettingsPart.Value),
     /** A charger puts the number in the ring's middle; see Prefs.KEY_CHARGING_SHOWS_VALUE. */
     ChargingShowsValue(TrioSettingsPart.Value),
+    LowShowsValue(TrioSettingsPart.Value),
     Bolt(TrioSettingsPart.Bolt),
     /**
      * Network type, and the ONE piece that has a position choice of its own.
@@ -81,6 +84,7 @@ internal enum class ContentControl(val owner: TrioSettingsPart) {
     Type(TrioSettingsPart.Type),
     /** Drops the label while the arcs are on; see Prefs.KEY_TYPE_HIDE_ON_WIFI. */
     TypeHideOnWifi(TrioSettingsPart.Type),
+    TypeOnSignal(TrioSettingsPart.Type),
     // --- readouts and fixed pieces --------------------------------------------
     Power(TrioSettingsPart.Readouts),
     Temperature(TrioSettingsPart.Readouts),
@@ -108,7 +112,7 @@ internal fun ContentControlRow(
     val positioned = when (control) {
         ContentControl.Value -> TrioZones.Part.VALUE
         // Not a position row: it is a lens over the centre, not a place for the number.
-        ContentControl.ChargingShowsValue -> null
+        ContentControl.ChargingShowsValue, ContentControl.LowShowsValue -> null
         ContentControl.Bolt -> TrioZones.Part.BOLT
         ContentControl.Type -> TrioZones.Part.TYPE
         ContentControl.Clock -> TrioZones.Part.CLOCK
@@ -122,7 +126,7 @@ internal fun ContentControlRow(
         WifiPositionControl(settings, ringSettings, update)
         return
     }
-    if (a.ring && positioned != null) {
+    if (a.slotted && positioned != null) {
         RingPositionControl(positioned, ringSettings, update)
         if (control == ContentControl.Type || control == ContentControl.Clock) return
     }
@@ -148,6 +152,20 @@ internal fun ContentControlRow(
     when (control) {
         ContentControl.Enabled -> ContentToggle(settings.enabled, R.string.master_title,
             null, emptyList()) { value -> update { it.setEnabled(value) } }
+        ContentControl.ShadeNative -> ContentToggle(a.shadeNative, R.string.shade_native_title,
+            R.string.shade_native_summary, master) { value -> update { it.setShadeNative(value) } }
+        ContentControl.ShadeDetails -> {
+            ContentToggle(a.shadeDetails, R.string.shade_details_title,
+                R.string.shade_details_summary, master) { value -> update { it.setShadeDetails(value) } }
+            if (a.shadeDetails) {
+                ContentToggle(a.shadePower, R.string.shade_power_title, null, master) { value ->
+                    update { it.setShadePower(value) }
+                }
+                ContentToggle(a.shadeTemp, R.string.shade_temp_title, null, master) { value ->
+                    update { it.setShadeTemp(value) }
+                }
+            }
+        }
         ContentControl.Style -> {
             val styles = listOf(Prefs.STYLE_RING, Prefs.STYLE_CAPSULE)
             ContentChoice(styles.indexOf(a.style).coerceAtLeast(0), R.string.trio_style_title,
@@ -189,6 +207,12 @@ internal fun ContentControlRow(
         // A charger puts the number in the ring's middle, whatever the layout arranged
         // there; the centre returns to its own content on unplug. Ring style only - the
         // capsule and the rectangle have no single "middle" to lend.
+        ContentControl.LowShowsValue -> if (a.ring) {
+            ContentToggle(a.lowShowsValue, R.string.low_shows_value_title,
+                R.string.low_shows_value_summary, master) { value ->
+                update { it.setLowShowsValue(value) }
+            }
+        }
         ContentControl.ChargingShowsValue -> ContentToggle(a.chargingShowsValue,
             R.string.charging_shows_value_title,
             R.string.charging_shows_value_summary, master) { value ->
@@ -202,7 +226,12 @@ internal fun ContentControlRow(
         // No bolt switch: a charger always reports itself, and where it does so is decided by
         // placing the bolt in the layout like any other piece. A row here would be a second
         // answer to the same question, able to contradict the list it describes.
-        ContentControl.Bolt -> Unit
+        ContentControl.Bolt -> if (a.ring) {
+            ContentToggle(a.inlineBolt, R.string.inline_bolt_title, R.string.inline_bolt_summary,
+                master) { value -> update { it.setInlineBolt(value) } }
+        }
+        ContentControl.TypeOnSignal -> ContentToggle(a.typeOnSignal, R.string.type_on_signal_title,
+            R.string.type_on_signal_summary, master) { value -> update { it.setTypeOnSignal(value) } }
         ContentControl.Type -> ContentChoice(a.typeMode, R.string.show_mobile_type_title,
             null,
             listOf(R.string.mobile_type_off, R.string.mobile_type_inside, R.string.mobile_type_outside),
@@ -306,7 +335,11 @@ private fun SignalCardPositionControl(
         dependencies = listOf(settings.enabled to R.string.master_title),
         enabled = enabled,
         blockedIndices = blocked,
-        onChange = { value -> update { it.setRingPartPosition(part, value) } },
+        onChange = { value ->
+            val slots = placementZones(settings.trioStyle == Prefs.STYLE_CAPSULE)
+            val index = if (value == 0) 0 else slots.indexOf(TrioZones.Zone.entries[value - 1]) + 1
+            update { it.setRingPartPosition(part, index) }
+        },
     )
 }
 
@@ -329,20 +362,9 @@ private fun WifiPositionControl(
     update: ((SettingsRepository) -> Unit) -> Unit,
 ) {
     val id = TrioZones.encodePart(TrioZones.Part.WIFI)
-    // The capsule has FOUR cells and the ring three, so the list of choices - and the
-    // mapping from a stored zone back to a row in it - is per-arrangement, exactly as
-    // RingPositionControl does it. This row used to take the array INDEX as the answer
-    // and pair it with a fixed three-band list, which in the capsule named the wrong
-    // cell: Zone order is TOP, CENTRE, BOTTOM, LEFT, so a piece in the left cell sits at
-    // index 3 - read as "fourth choice", which in a four-item list is the BOTTOM label.
-    // The list had no Left entry at all, so there was no way to name that cell either.
+    // Use the same order as the editor tabs for both layouts.
     val capsule = ringSettings.trioStyle == Prefs.STYLE_CAPSULE
-    val slots = if (capsule) {
-        listOf(TrioZones.Zone.TOP, TrioZones.Zone.LEFT, TrioZones.Zone.CENTRE,
-            TrioZones.Zone.BOTTOM)
-    } else {
-        listOf(TrioZones.Zone.TOP, TrioZones.Zone.CENTRE, TrioZones.Zone.BOTTOM)
-    }
+    val slots = placementZones(settings.trioStyle == Prefs.STYLE_CAPSULE)
     val placedAt = ringSettings.ringZones.indexOfFirst { it.contains(id) }
     val slotIndex = if (placedAt < 0) 0 else slots.indexOf(TrioZones.Zone.entries[placedAt]) + 1
     // Off wins over "placed somewhere": a switch that is off draws no arcs whatever the
@@ -353,6 +375,7 @@ private fun WifiPositionControl(
             when (zone) {
                 TrioZones.Zone.TOP -> R.string.drawing_hint_top
                 TrioZones.Zone.LEFT -> R.string.drawing_hint_left
+                TrioZones.Zone.MIDDLE -> R.string.drawing_hint_centre
                 TrioZones.Zone.CENTRE -> if (capsule) R.string.drawing_hint_right
                     else R.string.drawing_hint_centre
                 else -> R.string.drawing_hint_bottom
@@ -393,18 +416,8 @@ private fun RingPositionControl(
     // reads where the piece sits and writes the same layout the editor's list edits. A piece
     // in more than one zone cannot happen (placing moves it), so one answer is enough.
     val zones = settings.ringZones
-    // The capsule has FOUR cells (top, left, right, bottom) and the ring has three, so
-    // the list of choices is per-arrangement. It used to be a fixed [native, top,
-    // centre, bottom]: in the capsule the cell at index 3 is the LEFT one, and that
-    // list labelled it 涓嬮儴 - a piece sitting on the left reported itself as being at
-    // the bottom. The order here is also the order the reader sees, so it has to match
-    // the tab strip.
-    val slots = if (settings.trioStyle == Prefs.STYLE_CAPSULE) {
-        listOf(TrioZones.Zone.TOP, TrioZones.Zone.LEFT, TrioZones.Zone.CENTRE,
-            TrioZones.Zone.BOTTOM)
-    } else {
-        listOf(TrioZones.Zone.TOP, TrioZones.Zone.CENTRE, TrioZones.Zone.BOTTOM)
-    }
+    // The middle cell was appended to storage but sits between left and right in the editor.
+    val slots = placementZones(settings.trioStyle == Prefs.STYLE_CAPSULE)
     // The stored index is a ZONE ordinal, and the choices are listed in [slots] order.
     // Translate one into the other rather than assuming they agree - that assumption
     // is what produced the wrong label.
@@ -433,6 +446,7 @@ private fun RingPositionControl(
             when (zone) {
                 TrioZones.Zone.TOP -> R.string.drawing_hint_top
                 TrioZones.Zone.LEFT -> R.string.drawing_hint_left
+                TrioZones.Zone.MIDDLE -> R.string.drawing_hint_centre
                 TrioZones.Zone.CENTRE -> if (settings.trioStyle == Prefs.STYLE_CAPSULE)
                     R.string.drawing_hint_right else R.string.drawing_hint_centre
                 else -> R.string.drawing_hint_bottom

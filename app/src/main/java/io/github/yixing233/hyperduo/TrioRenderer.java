@@ -62,6 +62,25 @@ final class TrioRenderer {
     private static final float[] RECT_RADII = new float[8];
 
     /**
+     * Scratch for the fit transform {@link #designTransform} writes: scale, x, y.
+     *
+     * <p>Per thread, not shared, because {@code drawInto} recurses through the
+     * layout methods while holding the values. A field would let the settings
+     * preview and the hooked SystemUI view - separate processes, so a shared
+     * field would be fine there - overwrite each other only if they ever shared
+     * a thread, which the preview's own draw and the bar's draw can do on the
+     * same UI thread inside one process. A ThreadLocal costs one lookup per
+     * frame and removes a three-float allocation from every frame of the pull.
+     */
+    private static final ThreadLocal<float[]> TRANSFORM =
+            new ThreadLocal<float[]>() {
+                @Override
+                protected float[] initialValue() {
+                    return new float[3];
+                }
+            };
+
+    /**
      * The height of the ink {@code text} actually paints at {@code size}, in the
      * same units.
      *
@@ -104,7 +123,6 @@ final class TrioRenderer {
         }
         TEXT.setTextSize(size);
         TEXT.getTextBounds(text, 0, text.length(), TEXT_INK);
-        final Paint.FontMetrics fm = TEXT.getFontMetrics();
         // Both boxes are measured in the same space: y grows downward and the
         // baseline is 0, so `top`/`ascent` are negative. Their centres are therefore
         // comparable directly, and the baseline that centres the ink is the slot
@@ -277,7 +295,7 @@ final class TrioRenderer {
         }
         drawInto(canvas, w, h, s.level, s.charging, s.quickCharging, s.powerSave, s.low,
                 s.wifiPresent ? s.wifiLevel : -1, s.mobileLevel, s.slotLevels, s.mobileType,
-                s.foreground(), cfg, true, s.wifiPresent);
+                s.foreground(), cfg, true, s.wifiPresent, true);
     }
 
     /**
@@ -327,6 +345,15 @@ final class TrioRenderer {
                          int wifiLevel, int mobileLevel, int[] slotLevels, String mobileType,
                          int fg, TrioSettings cfg, boolean clearWhenDone,
                          boolean wifiConnected) {
+        drawInto(canvas, w, h, level, charging, quickCharging, powerSave, low, wifiLevel,
+                mobileLevel, slotLevels, mobileType, fg, cfg, clearWhenDone, wifiConnected, false);
+    }
+
+    private static void drawInto(Canvas canvas, int w, int h, int level, boolean charging,
+                         boolean quickCharging, boolean powerSave, boolean low,
+                         int wifiLevel, int mobileLevel, int[] slotLevels, String mobileType,
+                         int fg, TrioSettings cfg, boolean clearWhenDone,
+                         boolean wifiConnected, boolean liveHost) {
         if (w <= 0 || h <= 0 || cfg == null) {
             return;
         }
@@ -335,20 +362,6 @@ final class TrioRenderer {
         // switches themselves, which is what used to let the two arrangements
         // drift apart - and let the documentation drift from both.
         final TrioAppearance appearance = TrioAppearance.of(cfg);
-        // The network type is NOT suppressed here any more.
-        //
-        // It used to be: the whole label was replaced with null at this entry point, which made
-        // every arrangement obey at once. That was right while the question was "is Wi-Fi on",
-        // and wrong once the answer depends on WHERE the pieces were placed - handing off the
-        // arcs, an out-of-ring label, a band that would be left empty. Those are decisions over
-        // the layout, and the layout is resolved in TrioAppearance. Suppressing the string here
-        // would pre-empt them: the band would be filled from the priority list with the label,
-        // and the label would then draw as nothing, leaving exactly the blank zone the
-        // per-band rule exists to prevent.
-        //
-        // See TrioAppearance.hidesTypeForWifi for the arrangement-level half and
-        // firstDrawableInk for the per-band half.
-        final String shownType = mobileType;
         // The capsule's length belongs to the frame: every horizontal quantity below reads it
         // through TrioGeometry, and setting it here - once, before anything is drawn - is what
         // keeps the outline, the fill, the cells and the hit boxes on one shape.
@@ -358,8 +371,8 @@ final class TrioRenderer {
         // drawing lands on. Two copies of the fit - one to draw with and one to
         // hit-test with - is precisely how a hot spot drifts off the thing it
         // names. See designTransform.
-        final float[] transform = new float[3];
-        if (!designTransform(w, h, appearance, transform)) {
+        final float[] transform = TRANSFORM.get();
+        if (!designTransform(w, h, appearance, transform, liveHost)) {
             return;
         }
         final float scale = transform[0];
@@ -396,14 +409,14 @@ final class TrioRenderer {
         canvas.scale(scale, scale);
 
         if (capsule) {
-            drawCapsuleLayout(canvas, level, charging, quickCharging, wifiLevel, mobileLevel, shownType,
+            drawCapsuleLayout(canvas, level, charging, quickCharging, wifiLevel, mobileLevel, mobileType,
                     slots, sims, role, fg, appearance, wifiConnected);
         } else if (rect) {
             drawRectLayout(canvas, level, charging, quickCharging, wifiLevel, mobileLevel,
-                    slots, sims, shownType, role, fg, appearance);
+                    slots, sims, mobileType, role, fg, appearance, wifiConnected);
         } else {
             drawRingLayout(canvas, level, charging, quickCharging, wifiLevel, mobileLevel,
-                    slots, sims, shownType, role, fg, appearance, wifiConnected);
+                    slots, sims, mobileType, role, fg, appearance, wifiConnected);
         }
 
         canvas.restoreToCount(save);
@@ -426,6 +439,64 @@ final class TrioRenderer {
                 wifiConnected);
         drawFreeRing(canvas, level, quickCharging, wifiLevel, mobileLevel,
                 slotLevels, mobileType, role, fg, a, r);
+    }
+
+    /**
+     * Measure once at a fixed size. Integer bounds sampled at each slider
+     * step used to make 42 draw smaller than 41. The cap depends only on the
+     * text and layout, so increasing the request can never reduce the fit.
+     */
+    private static float fitRingText(Canvas canvas, String text, float requested, int suffixScale,
+                                     int zone, int stroke, TrioAppearance.Ring ring) {
+        final float reference = 256f;
+        final float h = Math.max(1f, textInkHeight(text, reference)) / reference;
+        final float w = Math.max(1f, measureType(text, reference, suffixScale)) / reference;
+        float room = TrioGeometry.zoneTextRoomH(zone);
+        if (zone != 1) {
+            return Math.min(requested, Math.min(room / h, TrioGeometry.openingChord(zone, stroke) / w));
+        }
+        // Condensed labels still belong to the centre band. Leave one unit
+        // at either cut for font hinting. Percentages may use empty openings.
+        if (ring.parts[1] != Prefs.PART_VALUE) {
+            room = Math.min(room, TrioGeometry.ZONE_CUT_BOTTOM - TrioGeometry.ZONE_CUT_TOP - 2f);
+        }
+        final float cy = TrioGeometry.zoneTextCy(1, stroke);
+        if (ring.parts[0] != Prefs.PART_NONE && !Prefs.isSignalRow(ring.parts[0])) {
+            room = Math.min(room, 2f * (cy - TrioGeometry.ZONE_CUT_TOP));
+        }
+        if (ring.parts[2] != Prefs.PART_NONE && !Prefs.isSignalRow(ring.parts[2])) {
+            room = Math.min(room, 2f * (TrioGeometry.ZONE_CUT_BOTTOM - cy));
+        }
+        // At their widest span the end beads are closer to the centre than the
+        // other two. Keep a two-unit gap even at maximum dot scale.
+        if (Prefs.isSignalRow(ring.parts[0]) || Prefs.isSignalRow(ring.parts[2])) {
+            final float reach = TrioGeometry.B_R * (float) Math.cos(
+                    Math.toRadians(TrioGeometry.BEAD_SPAN_DEG / 2f)) - TrioGeometry.maxBeadR();
+            room = Math.min(room, 2f * (reach - Math.abs(cy - TrioGeometry.B_CY) - 2f));
+        }
+        // Keep existing type and clock settings unchanged. Above 44, allow the
+        // text to grow taller even when a wide label already fills the chord.
+        final float aspect;
+        if (ring.parts[1] == Prefs.PART_VALUE) {
+            aspect = text.length() == 2 ? 0.8f : 1f;
+        } else {
+            aspect = requested > 44f ? Math.max(0.72f, 44f / requested) : 1f;
+        }
+        final float minWidth = w * aspect;
+        // Test the two outer corners against the inner radius. Solve
+        // (w*s/2)^2 + (h*s/2 + offset)^2 = radius^2 for the maximum size s.
+        final float offset = Math.abs(cy - TrioGeometry.B_CY);
+        final float radius = TrioGeometry.B_R - stroke * 0.5f - 1.5f;
+        final float sum = minWidth * minWidth + h * h;
+        final float cap = 2f * ((float) Math.sqrt(sum * radius * radius - minWidth * minWidth * offset * offset)
+                - h * offset) / sum;
+        final float size = Math.min(requested, Math.min(room / h, cap));
+        if (aspect < 1f) {
+            final float edge = offset + size * h * 0.5f;
+            final float chord = 2f * (float) Math.sqrt(Math.max(0f, radius * radius - edge * edge));
+            if (w * size > chord) canvas.scale(chord / (w * size), 1f);
+        }
+        return size;
     }
 
     /** Explicit slots share the editor's thirds and fit ink on BOTH axes. */
@@ -492,52 +563,17 @@ final class TrioRenderer {
                 if (text != null && !text.isEmpty()) {
                     final int weight = part == Prefs.PART_VALUE ? a.valueWeight
                             : part == Prefs.PART_TYPE ? a.typeWeight : a.clockWeight;
-                    final float requested = part == Prefs.PART_VALUE ? a.valueSize
+                    final float requested = part == Prefs.PART_VALUE
+                            ? (z == 1 ? a.valueSize : a.valueEndSize)
                             : part == Prefs.PART_TYPE ? a.typeSize : a.clockSize;
                     applyWeight(weight);
-                    TEXT.setTextSize(requested);
-                    // Type is fitted to the THIRD it sits in, not to the small
-                    // placement box that positions a drawn figure (28/44/20 units).
-                    //
-                    // The height term measures the INK, not ascent + descent. That
-                    // distinction is the whole bug the size setting had: the metrics
-                    // reserve leading above the capitals and below the descenders that
-                    // a reading never draws - at 36pt they are 45 units against 26.3
-                    // units of actual ink - so dividing by them capped every line at
-                    // about 58% of the room it really had, and the bottom third came
-                    // out around a third of the size asked for.
-                    final float room = TrioGeometry.zoneTextRoomH(z);
                     final int suffixScale = part == Prefs.PART_TYPE ? a.typeSuffixScale : 100;
-                    // The height cap is a straight ratio at the requested size.
-                    final float inkAtRequested = Math.max(1f, textInkHeight(text, requested));
-                    final float maxByHeight = requested * room / inkAtRequested;
-                    // The width cap is NOT independent of the answer: the budget is the
-                    // narrowest chord the line spans, which depends on how tall the line
-                    // ends up - and that depends on the size being solved for. Iterate
-                    // to a fixed point instead of guessing once. (The first attempt at
-                    // this multiplied the ink height by fitted/requested as well, which
-                    // scaled it twice and never converged.)
-                    float fitted = maxByHeight;
-                    for (int pass = 0; pass < 4; pass++) {
-                        final float inkH = Math.max(1f, textInkHeight(text, fitted));
-                        final float maxByWidth = fitSize(text, requested,
-                                TrioGeometry.zoneTextRoomW(z, a.ringStroke, inkH), suffixScale);
-                        final float next = Math.min(maxByHeight, maxByWidth);
-                        if (Math.abs(next - fitted) < 0.05f) {
-                            fitted = next;
-                            break;
-                        }
-                        fitted = next;
+                    if (z == 1 && r.inlineBolt) {
+                        drawInlineCharge(c, text, requested, fg, quickCharging, a);
+                        c.restoreToCount(save);
+                        continue;
                     }
-                    final float inkH = Math.max(1f, textInkHeight(text, requested));
-                    // Centred in the band, and on its INK rather than its metrics: the
-                    // metrics reserve leading above the capitals that a digits-only
-                    // string never draws, so a metrics-centred line sits high enough to
-                    // touch the arc it was fitted to clear.
-                    //
-                    // The canvas is already translated to the zone's centre by the
-                    // caller, so what the baseline helper wants is that local centre -
-                    // 0 - not an absolute design-space y.
+                    final float fitted = fitRingText(c, text, requested, suffixScale, z, a.ringStroke, r);
                     final float slotCentre = TrioGeometry.zoneTextCy(z, a.ringStroke)
                             - TrioGeometry.ZONE_CY[z];
                     final float baseline = inkCentredBaseline(text, fitted, slotCentre);
@@ -552,6 +588,31 @@ final class TrioRenderer {
             }
             c.restoreToCount(save);
         }
+    }
+
+    /** Fit the percentage and charging mark together inside the inner chord. */
+    private static void drawInlineCharge(Canvas c, String text, float requested, int fg,
+                                         boolean quickCharging, TrioAppearance a) {
+        final float h = Math.min(40f, textInkHeight(text, requested));
+        final float cy = TrioGeometry.zoneTextCy(1, a.ringStroke);
+        final float radius = TrioGeometry.B_R - a.ringStroke * 0.5f - 2f;
+        final float edge = Math.abs(cy - TrioGeometry.B_CY) + h * 0.5f;
+        final float chord = 2f * (float) Math.sqrt(Math.max(0f, radius * radius - edge * edge));
+        final float scale = h * Math.min(1f, a.boltScaleFactor()) / TrioGeometry.BOLT_INK_H;
+        final float bolt = scale * TrioGeometry.BOLT_INK_W;
+        final float gap = 3f;
+        final float size = fitSize(text, Math.min(requested, h * 256f / textInkHeight(text, 256f)),
+                chord - bolt - gap);
+        final float width = measureType(text, size, 100);
+        final float y = cy - TrioGeometry.ZONE_CY[1];
+        TEXT.setTextAlign(Paint.Align.CENTER);
+        TEXT.setColor(fg);
+        c.drawText(text, -(bolt + gap) / 2f, inkCentredBaseline(text, size, y), TEXT);
+        c.translate((width + gap) / 2f, y);
+        c.scale(scale, scale);
+        c.translate(-TrioGeometry.BOLT_CX_REF, -TrioGeometry.BOLT_INK_CY);
+        FILL.setColor(quickCharging ? TrioGeometry.QUICK_CHARGE : fg);
+        c.drawPath(BOLT, FILL);
     }
 
     /**
@@ -650,8 +711,9 @@ final class TrioRenderer {
     private static void drawRectLayout(Canvas canvas, int level, boolean charging,
                                        boolean quickCharging, int wifiLevel, int mobileLevel,
                                        int[] slotLevels, int sims, String mobileType, int role,
-                                       int fg, TrioAppearance a) {
-        final TrioAppearance.Rect r = a.rect(level, charging, wifiLevel, mobileType, sims);
+                                       int fg, TrioAppearance a, boolean wifiConnected) {
+        final TrioAppearance.Rect r = a.rect(level, charging, wifiLevel, mobileType, sims,
+                wifiConnected);
         if (r.dots) {
             drawRectDots(canvas, mobileLevel, slotLevels, r.dual, fg, a);
         }
@@ -681,14 +743,8 @@ final class TrioRenderer {
      * gauge, broken at 12 and 6 o'clock by two four-dot rows, with the time on
      * the left inside and the percentage, the arcs or the bolt on the right.
      *
-     * <p>The order of the two outline passes is the whole design. The track is
-     * drawn first, in full, in the track colour; then the charged part is drawn
-     * over it in the role colour, covering the fraction of the outline's length
-     * the level asks for. That is what reads as one line filling up rather than as
-     * two lines meeting.
-     *
-     * <p>Both passes cut their gap at the dot rows, so the outline is drawn as the
-     * two open runs it actually is and the two passes align exactly.
+     * <p>Track and charge follow the same path. A full battery needs only one pass:
+     * painting a second translucent stroke would darken the outline.
      *
      * <p>Nothing here competes for space the way the ring's notch does: the
      * interior is a fixed two-slot strip, so {@code valueCentred} has nothing to
@@ -715,230 +771,173 @@ final class TrioRenderer {
         final float topReach = openingReach(cap, TrioZones.Zone.TOP, stroke, level, mobileType, a);
         final float bottomReach =
                 openingReach(cap, TrioZones.Zone.BOTTOM, stroke, level, mobileType, a);
-        buildCapsuleOutline(CAPSULE, topReach, bottomReach);
-        STROKE.setColor(withAlpha(fg, a.trackAlpha));
+        buildCapsuleOutline(CAPSULE, topReach, bottomReach, 1f);
+        STROKE.setColor(level >= 100 ? role : withAlpha(fg, a.trackAlpha));
         canvas.drawPath(CAPSULE, STROKE);
 
-        if (level > 0) {
+        if (level > 0 && level < 100) {
+            buildCapsuleOutline(CAPSULE, topReach, bottomReach, level / 100f);
             STROKE.setColor(role);
-            drawCapsuleFill(canvas, stroke, Math.min(1f, level / 100f), topReach, bottomReach);
+            canvas.drawPath(CAPSULE, STROKE);
         }
 
         if (cap.dots) {
             drawCapsuleDots(canvas, mobileLevel, slotLevels, cap.dual, stroke, fg, a, cap);
         }
 
-        // The left column is a BODY slot - the interior's own height budget, which is -1 in
-        // openingRoom's sense - but its contents are the user's choice, so it is dispatched
-        // like a cell rather than drawn unconditionally. The clock is still the default, so
-        // an install that never opened this setting draws exactly what it used to (issues
-        // 44 and 47: the column used to be reserved for the time).
+        final String clock = TrioState.sClockText;
+        final String value = cap.value ? String.valueOf(level) : null;
+        final int left = cap.parts[TrioZones.Zone.LEFT.ordinal()];
+        final int right = cap.parts[TrioZones.Zone.CENTRE.ordinal()];
+        final float height = TrioGeometry.capTextMaxSize(stroke);
+        final float leftSize = capsuleTextSize(left, height, true, a);
+        final float rightSize = capsuleTextSize(right, height, false, a);
+        final String leftText = capsuleText(left, clock, value, mobileType);
+        final String rightText = capsuleText(right, clock, value, mobileType);
 
-
-        // Three bands, the same three the ring has: the two openings and the interior.
-        // The interior's two cells divide its width by what they actually draw, so a size the
-        // user asks for is not capped by width reserved for a string that is not on screen.
-        drawCapsuleCell(canvas, stroke, TrioZones.Zone.TOP, cap, level, quickCharging,
-                wifiLevel, mobileType, fg, a);
-        drawCapsuleCell(canvas, stroke, TrioZones.Zone.CENTRE, cap, level, quickCharging,
-                wifiLevel, mobileType, fg, a);
-        drawCapsuleCell(canvas, stroke, TrioZones.Zone.BOTTOM, cap, level, quickCharging,
-                wifiLevel, mobileType, fg, a);
-
-        // Drawn AFTER the three cells on purpose: the left column and the interior can
-        // both hold a reading now, and painting the column last is what keeps a wide
-        // piece (the arcs) from being covered by the interior's own ink.
-        drawCapsuleLeft(canvas, stroke, cap, level, quickCharging, wifiLevel, mobileLevel,
-                slotLevels, mobileType, fg, a);
-    }
-
-    /**
-     * Draws whatever the capsule's LEFT column holds, at that column's own centre.
-     *
-     * <p>Deliberately the same vocabulary and the same per-part dispatch as
-     * {@link #drawCapsuleCell}: the left column is a body slot like the interior, and a
-     * piece dropped there should look the same as the same piece anywhere else. What it
-     * does NOT share is the centre - the left column has its own x - and the fact that it
-     * can hold a dot row, which a band can and the interior cannot.
-     */
-    private static void drawCapsuleLeft(Canvas c, float stroke, TrioAppearance.Capsule cap,
-                                       int level, boolean quickCharging, int wifiLevel,
-                                       int mobileLevel, int[] slotLevels, String type,
-                                       int fg, TrioAppearance a) {
-        // From the layout's LEFT cell, the same place the three bands read theirs:
-        // the left column is a cell of the capsule now, not a setting beside it.
-        final int part = cap.parts[TrioZones.Zone.LEFT.ordinal()];
-
-        if (part == Prefs.PART_NONE) {
-            return;
-        }
-        // Left-aligned against the inner edge: the cell reads as its own column
-        // starting at the shape, not as ink floating in the middle of the half-slot.
-        // The user's own nudge, added to the cell's centre. Design units, so it
-        // scales with the glyph like everything else here.
-        // The cell's LEFT EDGE, which is the anchor every piece in it hangs from.
-        final float anchor = TrioGeometry.capLeftAlignedX(stroke) + a.capsuleLeftDx;
-        final float cy = TrioGeometry.capInteriorCy(stroke) + a.capsuleLeftDy;
-        // TEXT is drawn from this anchor (left-aligned, so the anchor is where the ink
-        // starts), but an ICON is drawn about its centre - and half an icon is a long way.
-        // Sharing one coordinate between the two is what made a Wi-Fi glyph or a bolt sit
-        // half its own width to the right of the text it replaced, so a cell holding the
-        // same nudge put different pieces in visibly different places.
-        //
-        // So an icon is centred in a half-step from the anchor: close enough to the edge to
-        // read as the start of the row, far enough that the icon is not clipped by the
-        // stroke. See capLeftIconCx for the figure.
-        final float cx = TrioGeometry.capLeftIconCx(stroke, part) + a.capsuleLeftDx;
-        // What the two interior cells actually draw, so each gets the width its own string
-        // needs instead of the clock-and-number ratio. See TrioGeometry.capReadingSlotWidth.
-        // Dot rows are not offered in this column: drawCapsuleDots paints the two OPENINGS,
-        // whose y come from the outline geometry. A row here would need its own baseline.
-        // LEFT on every branch: this cell reads from its inner edge, nudge or no nudge.
-        switch (part) {
-            case Prefs.PART_CLOCK:
-                drawCapsuleTime(c, stroke, fg, a, cx, cy, -1f, SlotAlign.LEFT);
-                break;
-            case Prefs.PART_VALUE:
-                drawCapsuleValue(c, stroke, level, fg, a, cx, cy, -1f, SlotAlign.LEFT);
-                break;
-            case Prefs.PART_TYPE:
-                drawCapsuleType(c, stroke, type, fg, a, cx, cy, -1f,
-                        TrioGeometry.capReadingTrackWidth(stroke),
-                        bodyTypeSize(a), SlotAlign.LEFT);
-                break;
-            case Prefs.PART_WIFI:
-                drawCapsuleWifi(c, stroke, wifiLevel, fg, a, cx, cy);
-                break;
-            case Prefs.PART_BOLT:
-                drawCapsuleBolt(c, stroke, quickCharging ? TrioGeometry.QUICK_CHARGE : fg,
-                        a, cx, cy);
-                break;
-            default:
-                break;
-        }
-    }
-    /**
-     * Draws whatever {@code band} holds, at that band's own centre.
-     *
-     * <p>The centre comes from the zone, not from the piece: a bolt and a percentage are laid
-     * out differently inside the capsule, but they agree about where each band is, which is
-     * the whole point of putting them in bands.
-     *
-     * <p>The capsule's openings are horizontal strips above and below the outline, and its
-     * interior is the right-hand part of the body - the left part belongs to the clock.
-     */
-    private static void drawCapsuleCell(Canvas c, float stroke, TrioZones.Zone band,
-                                        TrioAppearance.Capsule cap, int level,
-                                        boolean quickCharging, int wifiLevel, String type,
-                                        int fg, TrioAppearance a) {
-        // A cell that draws nothing. The LEFT cell is deliberately not routed here:
-        // it has its own centre and its own dispatcher, because it is the one cell
-        // whose x is not the bands' shared centre.
-        final int part = cap.parts[band.ordinal()];
-        if (part == Prefs.PART_NONE) {
-            return;
-        }
-        // The body cell's anchor is its slot's OUTER edge, because the right cell leans right:
-        // its ink grows leftwards from the outline, so the edge is what stays put while the
-        // reading gets larger, and the pair frames the interior from both sides. The openings
-        // are full-width rows and stay centred on the capsule.
-        final boolean opening = band == TrioZones.Zone.TOP || band == TrioZones.Zone.BOTTOM;
-        final float cx;
-        if (opening) {
-            cx = TrioGeometry.CAP_INK_X + TrioGeometry.capInkW() * 0.5f;
+        final int middle = cap.parts[TrioZones.Zone.MIDDLE.ordinal()];
+        final float cy = TrioGeometry.capInteriorCy(stroke);
+        if (middle != Prefs.PART_NONE || a.capsuleCentered) {
+            // The middle stays on the axis while 5G, 5GA and Wi-Fi trade places.
+            final float x0 = TrioGeometry.capTextLeft(stroke);
+            final float x1 = TrioGeometry.capTextRight(stroke);
+            final float mid = (x0 + x1) * 0.5f;
+            final float gap = TrioGeometry.CAP_TEXT_GAP;
+            final boolean three = middle != Prefs.PART_NONE;
+            final boolean single = !three && (left == Prefs.PART_NONE || right == Prefs.PART_NONE);
+            final float room = x1 - x0;
+            final float cell = single ? room : three ? (room - 2f * gap) / 3f : (room - gap) / 2f;
+            if (three) {
+                final boolean alone = left == Prefs.PART_NONE && right == Prefs.PART_NONE;
+                drawCenteredCell(canvas, middle, capsuleText(middle, clock, value, mobileType),
+                        capsuleTextSize(middle, height, false, a), mid, cy, alone ? room : cell,
+                        0f, stroke, quickCharging, wifiLevel, fg, a);
+            }
+            drawCenteredCell(canvas, left, leftText, leftSize, x0 + cell / 2f, cy + a.capsuleLeftDy,
+                    cell, a.capsuleLeftDx, stroke, quickCharging, wifiLevel, fg, a);
+            drawCenteredCell(canvas, right, rightText, rightSize, x1 - cell / 2f, cy + a.capsuleRightDy,
+                    cell, a.capsuleRightDx, stroke, quickCharging, wifiLevel, fg, a);
         } else {
-            // TEXT ends at this edge (right-aligned); an ICON is centred on it and would hang
-            // half of itself outside the outline. Same split as the left cell, mirrored - see
-            // TrioGeometry.capRightIconCx.
-            cx = (part == Prefs.PART_BOLT || part == Prefs.PART_WIFI)
-                    ? TrioGeometry.capRightIconCx(stroke, part) + a.capsuleRightDx
-                    : TrioGeometry.capReadingEdge(stroke, false) + a.capsuleRightDx;
+            final float widths = capsuleTextWidth(left, leftText, leftSize, a)
+                    + capsuleTextWidth(right, rightText, rightSize, a);
+            final float room = TrioGeometry.capReadingTrackWidth(stroke)
+                    + a.capsuleRightDx - a.capsuleLeftDx
+                    - capsuleIconWidth(left, stroke, a) - capsuleIconWidth(right, stroke, a);
+            final float scale = widths > 0f && widths > room ? Math.max(0f, room) / widths : 1f;
+            drawCapsuleCell(canvas, left, leftText, leftSize * scale, SlotAlign.LEFT,
+                    TrioGeometry.capLeftIconCx(stroke, left) + a.capsuleLeftDx, cy + a.capsuleLeftDy,
+                    stroke, quickCharging, wifiLevel, fg, a);
+            drawCapsuleCell(canvas, right, rightText, rightSize * scale, SlotAlign.RIGHT,
+                    TrioGeometry.capRightIconCx(stroke, right) + a.capsuleRightDx, cy + a.capsuleRightDy,
+                    stroke, quickCharging, wifiLevel, fg, a);
         }
-        final float cy;
-        switch (band) {
-            case TOP:
-                // Centred in the strip ABOVE the outline, not on its centreline: the line is
-                // the capsule's edge, and a reading anchored to it loses half its ink outside
-                // the shape - clipped by the host and painted over by the stroke. See
-                // TrioGeometry.capOpeningCy.
-                cy = TrioGeometry.capOpeningCy(true, stroke);
-                break;
-            case BOTTOM:
-                cy = TrioGeometry.capOpeningCy(false, stroke);
-                break;
-            default:
-                cy = TrioGeometry.capInteriorCy(stroke) + a.capsuleRightDy;
-                break;
+
+        for (int zone = 0; zone <= 2; zone += 2) {
+            final int part = cap.parts[zone];
+            if (part == Prefs.PART_NONE) continue;
+            final String text = capsuleText(part, clock, value, mobileType);
+            final float size = capsuleTextSize(part, TrioGeometry.capOpeningTextEm(stroke), false, a);
+            final float width = capsuleTextWidth(part, text, size, a);
+            final float limit = TrioGeometry.capOpeningWidth();
+            drawCapsuleCell(canvas, part, text, width > limit ? size * limit / width : size,
+                    SlotAlign.CENTRE, TrioGeometry.CAP_INK_X + TrioGeometry.capInkW() * 0.5f,
+                    TrioGeometry.capOpeningCy(zone == 0, stroke), stroke, quickCharging, wifiLevel, fg, a);
         }
+    }
+
+    private static float capsuleWidth(int part, String text, float size, float stroke, TrioAppearance a) {
+        if (part == Prefs.PART_WIFI) {
+            return (TrioGeometry.W_INK_W + Math.max(0f, a.arcStroke - TrioGeometry.W_STROKE))
+                    * TrioGeometry.capWifiScale(stroke) * a.wifiScaleFactor();
+        }
+        if (part == Prefs.PART_BOLT) {
+            return TrioGeometry.BOLT_INK_W * TrioGeometry.capBoltScale(stroke) * a.boltScaleFactor();
+        }
+        return capsuleTextWidth(part, text, size, a);
+    }
+
+    private static void drawCenteredCell(Canvas c, int part, String text, float size, float x, float y,
+                                         float room, float dx, float stroke, boolean quick, int wifi,
+                                         int fg, TrioAppearance a) {
+        if (part == Prefs.PART_NONE || room <= 0f) return;
+        final float width = capsuleWidth(part, text, size, stroke, a);
+        if (width <= 0f) return;
+        // Fit first. A saved nudge on a shorter capsule may only use the leftover room.
+        final float scale = Math.min(1f, room / width);
+        final float slack = Math.max(0f, (room - width * scale) / 2f);
+        final int save = c.save();
+        c.translate(x + Math.max(-slack, Math.min(dx, slack)), y);
+        c.scale(scale, scale);
+        drawCapsuleCell(c, part, text, size, SlotAlign.CENTRE, 0f, 0f, stroke, quick, wifi, fg, a);
+        c.restoreToCount(save);
+    }
+
+    private static String capsuleText(int part, String clock, String value, String type) {
         switch (part) {
-            case Prefs.PART_BOLT:
-                drawCapsuleBolt(c, stroke, quickCharging ? TrioGeometry.QUICK_CHARGE : fg, a, cx, cy);
-                break;
-            case Prefs.PART_WIFI:
-                drawCapsuleWifi(c, stroke, wifiLevel, fg, a, cx, cy);
-                break;
-            // CENTRE on every branch: an opening is a full-width row, so it has no edge to
-            // sit against. The right cell of the BODY is the one that leans right.
-            case Prefs.PART_VALUE:
-                drawCapsuleValue(c, stroke, level, fg, a, cx, cy, openingRoom(band, stroke),
-                        opening ? SlotAlign.CENTRE : SlotAlign.RIGHT);
-                break;
+            case Prefs.PART_CLOCK: return clock;
+            case Prefs.PART_VALUE: return value;
+            case Prefs.PART_TYPE: return type;
+            default: return null;
+        }
+    }
+
+    private static float capsuleTextSize(int part, float height, boolean left, TrioAppearance a) {
+        final int setting;
+        switch (part) {
+            case Prefs.PART_CLOCK: setting = a.clockSize; break;
+            case Prefs.PART_VALUE: setting = a.valueSize; break;
             case Prefs.PART_TYPE:
-                drawCapsuleType(c, stroke, type, fg, a, cx, cy, openingRoom(band, stroke),
-                        capsuleSlotWidth(band, openingRoom(band, stroke), stroke, false),
-                        a.typeSize, opening ? SlotAlign.CENTRE : SlotAlign.RIGHT);
+                // Keep the shipped left label aligned with the default percentage.
+                setting = left && a.typeSize == Prefs.DEF_TYPE_SIZE ? Prefs.DEF_VALUE_SIZE : a.typeSize;
                 break;
-            case Prefs.PART_CLOCK:
-                drawCapsuleTime(c, stroke, fg, a, cx, cy, openingRoom(band, stroke),
-                        opening ? SlotAlign.CENTRE : SlotAlign.RIGHT);
-                break;
-            default:
-                break;
+            default: return 0f;
         }
+        return Math.min(setting * TrioGeometry.CAP_TEXT_SCALE, height);
     }
 
-    /**
-     * The vertical room a cell gives its reading, or {@code -1} for "the interior's own".
-     *
-     * <p>An opening's strip is the free space beyond the outline, which is shorter than the
-     * body the interior owns; telling the text fit which one applies is what stops a reading
-     * in an opening from being sized for the body and then overrunning its band.
-     */
+    private static int capsuleWeight(int part, TrioAppearance a) {
+        return part == Prefs.PART_CLOCK ? a.clockWeight
+                : part == Prefs.PART_TYPE ? a.typeWeight : a.valueWeight;
+    }
 
-    /**
-     * The width a reading is fitted to: its row's in an opening, its slot's in the body.
-     *
-     * <p>Two different questions that used to share one answer. The body really is split into
-     * slots - the clock and the percentage sit side by side and have to divide the interior -
-     * but an opening is a full-width row, so giving it the right-hand slot's width fitted the
-     * text to a third of the space it had.
-     *
-     * <p>Keyed off the height hint because that is how the cell already says which it is:
-     * {@code -1} means "the interior's own", anything else is an opening's room.
-     */
-    private static float capsuleSlotWidth(TrioZones.Zone band, float heightHint, float stroke,
-                                          boolean clock) {
-        if (heightHint >= 0f) {
-            // An opening is a full-width row. See TrioGeometry.capOpeningWidth.
-            return TrioGeometry.capOpeningWidth();
+    private static float capsuleTextWidth(int part, String text, float size, TrioAppearance a) {
+        if (text == null || text.isEmpty()) return 0f;
+        applyWeight(capsuleWeight(part, a));
+        return measureType(text, size, part == Prefs.PART_TYPE ? a.typeSuffixScale : 100);
+    }
+
+    /** From the anchor to the inner tip, including any extra user scaling about the icon centre. */
+    private static float capsuleIconWidth(int part, float stroke, TrioAppearance a) {
+        if (part == Prefs.PART_WIFI) {
+            return TrioGeometry.W_INK_W * TrioGeometry.capWifiScale(stroke)
+                    * (1f + a.wifiScaleFactor()) * 0.5f;
         }
-        // The whole track. The two body cells are independent components - each is as wide as
-        // its own reading and hangs off its own edge - so neither is handed a share of the
-        // interior that the other could shrink. See TrioGeometry.capReadingTrackWidth.
-        return TrioGeometry.capReadingTrackWidth(stroke);
+        if (part == Prefs.PART_BOLT) {
+            return TrioGeometry.BOLT_INK_W * TrioGeometry.capBoltScale(stroke)
+                    * (1f + a.boltScaleFactor()) * 0.5f;
+        }
+        return 0f;
     }
 
-    private static float openingRoom(TrioZones.Zone band, float stroke) {
-        // An EM, not an ink height: everything downstream of this treats it as a font size.
-        // See TrioGeometry.capOpeningTextEm.
-        return band == TrioZones.Zone.CENTRE
-                ? -1f
-                : TrioGeometry.capOpeningTextEm(stroke);
-    }
-
-    /** {@code hint < 0} means "use the interior's own limit". */
-    private static float effectiveHeightLimit(float hint, float stroke) {
-        return hint < 0f ? TrioGeometry.capTextMaxSize(stroke) : hint;
+    private static void drawCapsuleCell(Canvas c, int part, String text, float size,
+                                        SlotAlign align, float cx, float cy, float stroke,
+                                        boolean quickCharging, int wifiLevel, int fg, TrioAppearance a) {
+        if (part == Prefs.PART_WIFI) {
+            drawCapsuleWifi(c, stroke, wifiLevel, fg, a, cx, cy);
+        } else if (part == Prefs.PART_BOLT) {
+            drawCapsuleBolt(c, stroke, quickCharging ? TrioGeometry.QUICK_CHARGE : fg, a, cx, cy);
+        } else if (text != null && !text.isEmpty() && size > 0f) {
+            applyWeight(capsuleWeight(part, a));
+            final float baseline = cy + size * TrioGeometry.CAP_HEIGHT_RATIO * 0.5f;
+            if (part == Prefs.PART_TYPE) {
+                drawType(c, text, cx, baseline, size, fg, a, align);
+            } else {
+                TEXT.setTextSize(size);
+                TEXT.setColor(fg);
+                alignFor(align);
+                c.drawText(text, cx, baseline, TEXT);
+            }
+        }
     }
 
     /**
@@ -987,141 +986,61 @@ final class TrioRenderer {
                 + TrioGeometry.capDotClearance() + stroke * 0.5f;
     }
 
-    private static void buildCapsuleOutline(Path p, float topReach, float bottomReach) {
-        final float left = TrioGeometry.CAP_LEFT;
-        // The DRAWN width, not the reference one: this is the path the whole glyph is made of,
-        // and the host is sized from capInkW() which follows it. Reading the constant here is
-        // what made a lengthened capsule look stretched - the host grew and the outline did
-        // not, so the drawing scale shrank and every part of the shape distorted with it.
-        final float right = TrioGeometry.capRight();
+    /**
+     * Walk clockwise from the left edge of the bottom opening. One stroke per pass
+     * gives the straights and arcs true joins instead of overlapping round caps (#62).
+     * A wide opening on a short capsule cuts into the arc itself. Counting a negative
+     * straight here used to leave a grey tail even at 100% (#58).
+     */
+    private static void buildCapsuleOutline(Path p, float topReach, float bottomReach,
+                                            float fraction) {
+        final float r = TrioGeometry.CAP_RADIUS;
         final float top = TrioGeometry.CAP_TOP;
         final float bottom = TrioGeometry.CAP_BOTTOM;
-        final float r = TrioGeometry.CAP_RADIUS;
-        final float cy = (top + bottom) * 0.5f;
-        final float cx = (left + right) * 0.5f;
-        final float k = 0.5522847498307936f * r;
+        final float left = TrioGeometry.CAP_LEFT + r;
+        final float right = TrioGeometry.capRight() - r;
+        final float half = (right - left) * 0.5f;
+        final float upper = Math.max(0f, half - topReach);
+        final float lower = Math.max(0f, half - bottomReach);
+        final float cutTop = capCutAngle(topReach - half, r);
+        final float cutBottom = capCutAngle(bottomReach - half, r);
+        final float sweep = 180f - cutTop - cutBottom;
+        final float arc = (float) Math.toRadians(sweep) * r;
+        final float side = lower + arc + upper;
+        float remaining = fraction >= 1f ? Float.POSITIVE_INFINITY : 2f * side * fraction;
 
         p.reset();
-        p.moveTo(cx + topReach, top);
-        p.lineTo(right - r, top);
-        p.cubicTo(right - r + k, top, right, cy - k, right, cy);
-        p.cubicTo(right, cy + k, right - r + k, bottom, right - r, bottom);
-        p.lineTo(cx + bottomReach, bottom);
-        p.moveTo(cx - bottomReach, bottom);
-        p.lineTo(left + r, bottom);
-        p.cubicTo(left + r - k, bottom, left, cy + k, left, cy);
-        p.cubicTo(left, cy - k, left + r - k, top, left + r, top);
-        p.lineTo(cx - topReach, top);
+        if (lower > 0f) {
+            p.moveTo(left + lower, bottom);
+            p.lineTo(left + lower - Math.min(lower, remaining), bottom);
+            remaining -= lower;
+        }
+        if (remaining <= 0f || arc <= 0f) return;
+        ARC.set(left - r, top, left + r, bottom);
+        p.arcTo(ARC, 90f + cutBottom, sweep * Math.min(1f, remaining / arc), lower == 0f);
+        remaining -= arc;
+        if (remaining <= 0f) return;
+        if (upper > 0f) {
+            p.lineTo(left + Math.min(upper, remaining), top);
+            remaining -= upper;
+            if (remaining <= 0f) return;
+            if (topReach > 0f) p.moveTo(right - upper, top);
+            p.lineTo(right - upper + Math.min(upper, remaining), top);
+            remaining -= upper;
+        }
+        if (remaining <= 0f) return;
+        ARC.set(right - r, top, right + r, bottom);
+        p.arcTo(ARC, 270f + cutTop, sweep * Math.min(1f, remaining / arc), upper == 0f);
+        remaining -= arc;
+        if (remaining > 0f && lower > 0f) {
+            p.lineTo(right - Math.min(lower, remaining), bottom);
+        }
+        if (fraction >= 1f && topReach == 0f && bottomReach == 0f) p.close();
     }
 
-    /**
-     * The charged part of the outline, walked segment by segment.
-     *
-     * <p>Drawn as its own geometry rather than by dashing the track's path: a
-     * dash pattern would depend on the platform measuring the path for us, and
-     * the fill's end would land wherever that measurement said. Walking the
-     * outline explicitly means the fraction drawn is the fraction asked for, and
-     * it is the same code path on the device and in the offline harness.
-     *
-     * <p><b>Where it fills from.</b> The two dot rows divide the outline into
-     * exactly two arcs - a left one and a right one - and the level is read off
-     * them as two bars: full is entirely lit, and the charge is spent from the
-     * <em>bottom of the right bar</em>, travelling counterclockwise. So the grey
-     * starts as a stub at the foot of the right bar and eats its way up the right
-     * cap, across the top, down the left cap and along the bottom, and what is
-     * left lit is the run from the bottom gap's left edge clockwise round to its
-     * right edge.
-     *
-     * <p>That is why the walk below runs <em>clockwise from the bottom gap's left
-     * edge</em>: it visits the lit arc in the order the level grows through it, so
-     * simply drawing the first {@code fraction} of it puts the fill where the
-     * reading is taken. The reverse walk - counterclockwise from the top gap -
-     * fills from the other end and was the earlier, wrong, behaviour: it spent the
-     * charge from the top left, so a half-full battery lit the top and left while
-     * the user was reading the level off the right bar.
-     */
-    private static void drawCapsuleFill(Canvas c, float stroke, float fraction,
-                                        float topReach, float bottomReach) {
-        final float left = TrioGeometry.CAP_LEFT;
-        final float right = TrioGeometry.capRight();
-        final float top = TrioGeometry.CAP_TOP;
-        final float bottom = TrioGeometry.CAP_BOTTOM;
-        final float r = TrioGeometry.CAP_RADIUS;
-        final float cy = (top + bottom) * 0.5f;
-        final float cx = (left + right) * 0.5f;
-        // The same reach the track's outline was cut back by, from the same stroke:
-        // the fill and the track have to agree about where the gap is, or the
-        // charged run would stop somewhere other than where the outline resumes.
-        final float topGap = topReach;
-        final float bottomGap = bottomReach;
-
-        // Four straight runs and two half-circle caps, in travel order. The gaps
-        // are not segments: they carry no ink in either pass.
-        final float topLeft = (cx - topReach) - (left + r);
-        final float bottomLeft = (cx - bottomReach) - (left + r);
-        final float bottomRight = (right - r) - (cx + bottomReach);
-        final float topRight = (right - r) - (cx + topReach);
-        final float capLen = (float) Math.PI * r;
-        final float total = topLeft + capLen + bottomLeft + bottomRight + capLen + topRight;
-        if (total <= 0f) {
-            return;
-        }
-        float left0 = total * fraction;
-
-        // The six pieces, clockwise from the bottom gap's left edge. Each starts
-        // exactly where the previous one ended, so the fill has no seam; the two
-        // gaps between the top and bottom runs are not pieces, because they carry
-        // ink in neither pass and counting them would make the fraction wrong.
-        //
-        // Both caps sweep +180 here and not -180: the sweep has to follow the
-        // direction of travel, or the fill would run the cap backwards and the two
-        // ends would meet in the middle of it.
-        left0 = run(c, left0, bottomLeft, cx - bottomReach, bottom, left + r, bottom);
-        left0 = cap(c, left0, capLen, left + r, cy, r, 90f, 180f);
-        left0 = run(c, left0, topLeft, left + r, top, cx - topReach, top);
-        left0 = run(c, left0, topRight, cx + topReach, top, right - r, top);
-        left0 = cap(c, left0, capLen, right - r, cy, r, 270f, 180f);
-        run(c, left0, bottomRight, right - r, bottom, cx + bottomReach, bottom);
-    }
-
-    /**
-     * Draws as much of one straight run as {@code remaining} allows, and answers
-     * what is left.
-     */
-    private static float run(Canvas c, float remaining, float length,
-                             float x1, float y1, float x2, float y2) {
-        if (remaining <= 0f || length <= 0f) {
-            return remaining;
-        }
-        if (remaining >= length) {
-            c.drawLine(x1, y1, x2, y2, STROKE);
-            return remaining - length;
-        }
-        final float t = remaining / length;
-        c.drawLine(x1, y1, x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, STROKE);
-        return 0f;
-    }
-
-    /**
-     * The same for one half-circle cap.
-     *
-     * <p>{@code startDeg} is the angle the cap is entered at and {@code sweepDeg}
-     * is signed, so a partial cap grows from the end the walk arrives at rather
-     * than from the middle - which is what keeps the fill's edge moving smoothly
-     * across the cap instead of jumping when it crosses one.
-     */
-    private static float cap(Canvas c, float remaining, float length,
-                             float cx, float cy, float r, float startDeg, float sweepDeg) {
-        if (remaining <= 0f || length <= 0f) {
-            return remaining;
-        }
-        ARC.set(cx - r, cy - r, cx + r, cy + r);
-        if (remaining >= length) {
-            c.drawArc(ARC, startDeg, sweepDeg, false, STROKE);
-            return remaining - length;
-        }
-        c.drawArc(ARC, startDeg, sweepDeg * (remaining / length), false, STROKE);
-        return 0f;
+    private static float capCutAngle(float overhang, float radius) {
+        return overhang <= 0f ? 0f
+                : (float) Math.toDegrees(Math.asin(Math.min(1f, overhang / radius)));
     }
 
     /**
@@ -1142,13 +1061,22 @@ final class TrioRenderer {
      * {@code buildCapsuleOutline}'s reach), because a stroke interrupted on one side only
      * reads as damage rather than as a row between two segments.
      */
+    static int capsuleRowLevel(int source, int[] levels, int fallback) {
+        if (levels != null && levels.length >= 2 && (source == Prefs.PART_SIM_1 || source == Prefs.PART_SIM_2)) {
+            return levels[source == Prefs.PART_SIM_1 ? 0 : 1];
+        }
+        return fallback;
+    }
+
     private static void drawCapsuleDots(Canvas c, int level, int[] slotLevels, boolean dual,
                                         float stroke, int fg, TrioAppearance a,
                                         TrioAppearance.Capsule cap) {
         final boolean topRow = cap == null || cap.dotsIn(TrioZones.Zone.TOP);
         final boolean bottomRow = cap == null || cap.dotsIn(TrioZones.Zone.BOTTOM);
-        final int top = (dual && slotLevels != null) ? slotLevels[0] : level;
-        final int bottom = (dual && slotLevels != null) ? slotLevels[1] : level;
+        final int top = capsuleRowLevel(cap.topSignal, slotLevels,
+                dual && slotLevels != null ? slotLevels[0] : level);
+        final int bottom = capsuleRowLevel(cap.bottomSignal, slotLevels,
+                dual && slotLevels != null ? slotLevels[1] : level);
         final int inactive = withAlpha(fg, a.trackAlpha);
         final int topActive = top < 0 ? 0 : Math.min(TrioGeometry.RECT_DOT_ROWS, top);
         final int bottomActive = bottom < 0 ? 0 : Math.min(TrioGeometry.RECT_DOT_ROWS, bottom);
@@ -1168,114 +1096,6 @@ final class TrioRenderer {
                 c.drawCircle(x, bottomY, TrioGeometry.CAP_DOT_R, FILL);
             }
         }
-    }
-
-    /** The time of day, in a capsule cell centred on {@code (cx, cy)}. */
-    private static void drawCapsuleTime(Canvas c, float stroke, int fg, TrioAppearance a,
-                                        float cx, float cy, float heightHint,
-                                        SlotAlign align) {
-        final String text = TrioState.sClockText;
-        if (text == null || text.isEmpty()) {
-            return;
-        }
-        // The clock's own size and weight, not the value's: the two readings sit in
-        // two slots and are tuned independently, so moving one must not move the
-        // other. Both default to the value's, so an untouched install looks the same.
-        applyWeight(a.clockWeight);
-        // And its own slot width, which is the wider of the two: "19:41" is half
-        // again as long as "100" at the same size, so an even split capped the clock
-        // at a setting of about 36 whatever the slider said.
-        final float size = capsuleTextSize(text, a.clockSize, stroke,
-                capsuleSlotWidth(TrioZones.Zone.CENTRE, heightHint, stroke, true),
-                100, effectiveHeightLimit(heightHint, stroke));
-        TEXT.setTextSize(size);
-        TEXT.setColor(fg);
-        alignFor(align);
-        c.drawText(text, cx, cy + (size * TrioGeometry.CAP_HEIGHT_RATIO) * 0.5f, TEXT);
-    }
-
-    /** The battery percentage, when a capsule cell carries it. */
-    private static void drawCapsuleValue(Canvas c, float stroke, int level, int fg,
-                                         TrioAppearance a, float cx, float cy,
-                                         float heightHint, SlotAlign align) {
-        final String text = String.valueOf(level);
-        applyWeight(a.valueWeight);
-        final float size = capsuleTextSize(text, a.valueSize, stroke,
-                capsuleSlotWidth(TrioZones.Zone.CENTRE, heightHint, stroke, false),
-                100, effectiveHeightLimit(heightHint, stroke));
-        TEXT.setTextSize(size);
-        TEXT.setColor(fg);
-        alignFor(align);
-        c.drawText(text, cx, cy + (size * TrioGeometry.CAP_HEIGHT_RATIO) * 0.5f, TEXT);
-    }
-
-    /** The network type, when a capsule cell carries it. */
-    private static void drawCapsuleType(Canvas c, float stroke, String type, int fg,
-                                        TrioAppearance a, float cx, float cy,
-                                        float heightHint, float widthLimit, int sizeSetting,
-                                        SlotAlign align) {
-        applyWeight(a.typeWeight);
-        // Fitted to the width of the cell it is actually in. An opening spans the
-        // capsule, a body cell does not, and handing both the opening's width let a
-        // reading in the left half lay itself out across the whole body.
-        final float size = capsuleTextSize(type, sizeSetting, stroke,
-                widthLimit, a.typeSuffixScale,
-                effectiveHeightLimit(heightHint, stroke));
-        drawType(c, type, cx, cy + (size * TrioGeometry.CAP_HEIGHT_RATIO) * 0.5f,
-                size, fg, a, align);
-    }
-
-    /**
-     * The one place a capsule reading's size is decided, so the time and the
-     * percentage cannot disagree about how big they are.
-     *
-     * <p>Three bounds, in the order they bind: the height the capsule leaves for
-     * text, the width of the slot the reading sits in, and the user's own size
-     * setting. The other two arrangements need only the second and third - they
-     * are tall enough that the width always binds first - so this is the one
-     * place the height has to be stated.
-     *
-     * <p>The slot width is passed in rather than derived here, because the two
-     * slots are no longer the same size: the time's is the wider one, since its
-     * string is the longer. Taking a shared width - which is what this did while
-     * the interior was split evenly - silently capped the clock at whatever fitted
-     * half the capsule.
-     */
-
-    /**
-     * The type size for a cell inside the capsule body.
-     *
-     * <p>DEF_TYPE_SIZE is deliberately 0.9 of DEF_VALUE_SIZE: the type is a standalone
-     * label when it sits in the ring, and the smaller size is what that context wants.
-     * A body cell differs: the label stands beside the percentage at the same height,
-     * so an untouched setting is scaled up to the reading beside it. A user who moved
-     * the type slider keeps exactly what they chose.
-     */
-    private static int bodyTypeSize(TrioAppearance a) {
-        return a.typeSize == Prefs.DEF_TYPE_SIZE ? Prefs.DEF_VALUE_SIZE : a.typeSize;
-    }
-
-    private static float capsuleTextSize(String text, int setting, float stroke,
-                                         float slotWidth, int suffixPercent) {
-        return capsuleTextSize(text, setting, stroke, slotWidth, suffixPercent,
-                TrioGeometry.capTextMaxSize(stroke));
-    }
-
-    /**
-     * The same, with the vertical room stated by the caller instead of taken from the interior.
-     *
-     * <p>An opening's strip is shorter than the body, so a piece placed there has to be fitted
-     * to that strip rather than to the interior's height. Passing the interior's limit - which
-     * is what both opening cells used to do - sized the reading for the middle of the capsule
-     * and then drew it out in a band half that tall, so it overran the outline on both sides.
-     *
-     * @param heightLimit the tallest the line's ink may be, in design units
-     */
-    private static float capsuleTextSize(String text, int setting, float stroke,
-                                         float slotWidth, int suffixPercent,
-                                         float heightLimit) {
-        final float requested = Math.min(setting * TrioGeometry.CAP_TEXT_SCALE, heightLimit);
-        return fitSize(text, requested, slotWidth, suffixPercent);
     }
 
     /** The Wi-Fi group moved and scaled into a capsule cell centred on {@code (cx, cy)}. */
@@ -1670,6 +1490,29 @@ final class TrioRenderer {
      * The pixel width that gives a box {@code height} pixels tall the reference
      * aspect, dot row or not.
      */
+    static int signalColumnHeight(int height, String type, TrioAppearance a) {
+        return a.combinedSignal() && type != null && !type.isEmpty() ? Math.round(height * 1.5f) : height;
+    }
+
+    /** A single measured view keeps the label and both SIM rows together in the strip. */
+    static void drawSignalColumn(Canvas c, int width, int height, int bars, int dots, int fg,
+                                 String type, TrioAppearance a) {
+        if (!a.combinedSignal() || type == null || type.isEmpty()) {
+            drawOutSignal(c, width, height, bars, dots, fg, a);
+            return;
+        }
+        final int labelHeight = Math.round(height / 3f);
+        applyWeight(a.typeWeight);
+        final float size = fitSize(type, Math.min(labelHeight, height * a.outTypeSize
+                / (1.5f * a.outSignalSize)), width, a.typeSuffixScale);
+        drawType(c, type, width / 2f, inkCentredBaseline(type, size, labelHeight * 0.45f),
+                size, fg, a);
+        final int save = c.save();
+        c.translate(0f, labelHeight);
+        drawOutSignal(c, width, height - labelHeight, bars, dots, fg, a);
+        c.restoreToCount(save);
+    }
+
     static int outSignalWidth(int height) {
         if (height <= 0) {
             return 0;
@@ -2022,6 +1865,11 @@ final class TrioRenderer {
      *         alone so a caller cannot accidentally use a stale transform
      */
     static boolean designTransform(int w, int h, TrioAppearance appearance, float[] out) {
+        return designTransform(w, h, appearance, out, false);
+    }
+
+    private static boolean designTransform(int w, int h, TrioAppearance appearance,
+                                           float[] out, boolean liveHost) {
         if (w <= 0 || h <= 0 || appearance == null || out == null || out.length < 3) {
             return false;
         }
@@ -2032,7 +1880,10 @@ final class TrioRenderer {
         // and the translate keeps it centred. Doing it anywhere else - a second
         // canvas.scale around the layout calls, say - would scale the stroke
         // widths differently from the radii and the glyph would come apart.
-        final float scale = inkScale(w, h, appearance.style) * appearance.glyphFit();
+        // SystemUI clips the drawable to the host. Apply enlargement to the host
+        // itself, once, while the preview and hit testing use the full multiplier.
+        final float zoom = appearance.glyphFit();
+        final float scale = inkScale(w, h, appearance.style) * (liveHost ? Math.min(1f, zoom) : zoom);
         if (scale <= 0f) {
             return false;
         }

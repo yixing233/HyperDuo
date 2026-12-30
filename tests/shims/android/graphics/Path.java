@@ -27,6 +27,12 @@ public class Path {
 
     public void lineTo(float x, float y) { delegate.lineTo(x, y); }
 
+    public void arcTo(RectF oval, float start, float sweep, boolean forceMoveTo) {
+        delegate.append(new java.awt.geom.Arc2D.Float(oval.left, oval.top,
+                oval.width(), oval.height(), -start, -sweep, java.awt.geom.Arc2D.OPEN),
+                !forceMoveTo);
+    }
+
     public void quadTo(float x1, float y1, float x2, float y2) { delegate.quadTo(x1, y1, x2, y2); }
 
     public void cubicTo(float x1, float y1, float x2, float y2, float x3, float y3) {

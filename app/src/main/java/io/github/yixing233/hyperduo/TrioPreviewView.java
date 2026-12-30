@@ -281,7 +281,15 @@ public final class TrioPreviewView extends View {
         if (t == null) {
             return null;
         }
-        return TrioZones.zoneAt(t, TrioAppearance.of(settings), x, y);
+        TrioAppearance a = TrioAppearance.of(settings);
+        return TrioZones.zoneAt(t, a, previewParts(a), x, y);
+    }
+
+    private int[] previewParts(TrioAppearance a) {
+        if (!a.capsule) return null;
+        int sims = 0;
+        if (slotLevels != null) for (int signal : slotLevels) if (signal >= 0) sims++;
+        return a.capsule(level, charging, wifiLevel, a.visibleType(mobileType, wifiLevel >= 0), sims).parts;
     }
 
     /** Whether a tap hits the battery arc rather than an internal component. */
@@ -321,7 +329,22 @@ public final class TrioPreviewView extends View {
         // boxes and the highlight guide land on the reference-length capsule while a longer
         // one is drawn.
         TrioGeometry.setCapsuleLength(settings.capsuleLength);
-        return TrioZones.viewTransform(width, height, inset, TrioAppearance.of(settings));
+        final float[] t = TrioZones.viewTransform(width, height, previewInset(inset),
+                TrioAppearance.of(settings));
+        if (t != null) {
+            t[1] += previewOffset(settings.glyphDx, width, height);
+            t[2] += previewOffset(settings.glyphDy, width, height);
+        }
+        return t;
+    }
+
+    // Keep space around the preview for 125% and the position controls.
+    private static float previewInset(float inset) {
+        return Math.max(inset, 0.14f);
+    }
+
+    private static float previewOffset(int halfDp, int w, int h) {
+        return halfDp * Math.min(w, h) / 240f;
     }
 
     @Override
@@ -352,7 +375,8 @@ public final class TrioPreviewView extends View {
             canvas.drawRect(0f, 0f, w, h, background);
         }
 
-        final float pad = Math.min(w, h) * inset;
+        final boolean outside = outTypeOnly || outSignalOnly;
+        final float pad = Math.min(w, h) * (outside ? inset : previewInset(inset));
         final int innerW = Math.round(w - 2f * pad);
         final int innerH = Math.round(h - 2f * pad);
         if (innerW <= 0 || innerH <= 0) {
@@ -376,6 +400,10 @@ public final class TrioPreviewView extends View {
 
         final int save = canvas.save();
         canvas.translate(pad, pad);
+        if (!outside) {
+            canvas.translate(previewOffset(settings.glyphDx, w, h),
+                    previewOffset(settings.glyphDy, w, h));
+        }
         if (outTypeOnly) {
             drawOutTypeLabel(canvas, innerW, innerH);
         } else if (outSignalOnly) {
@@ -428,9 +456,8 @@ public final class TrioPreviewView extends View {
         // Two passes over the same boxes: every fill, then every outline. Interleaving them
         // would let one box's fill wash over the previous box's line, which the rectangular
         // arrangement can produce - its bottom zone is two dot columns plus the bar.
-        final java.util.List<float[]> boxes =
-                java.util.Arrays.asList(
-                        TrioZones.highlightBoxes(highlight, TrioAppearance.of(settings)));
+        final TrioAppearance appearance = TrioAppearance.of(settings);
+        final float[][] boxes = TrioZones.highlightBoxes(highlight, appearance, previewParts(appearance));
         final float r = HIGHLIGHT_CORNER_DP * density;
         for (int pass = 0; pass < 2; pass++) {
             if (pass == 1) {
@@ -568,8 +595,10 @@ public final class TrioPreviewView extends View {
         // against the density, then the reference aspect. The setting is not a
         // ratio of the icon box here any more than it is on the status bar, so
         // a smaller reading really does show up smaller in this cell.
-        final int hostHeight = TrioRenderer.outSignalHeight(a.outSignalSize, density);
-        final int hostWidth = TrioRenderer.outSignalWidth(hostHeight);
+        final int signalHeight = TrioRenderer.outSignalHeight(a.outSignalSize, density);
+        final String type = a.visibleType(mobileType, wifiLevel >= 0);
+        final int hostHeight = TrioRenderer.signalColumnHeight(signalHeight, type, a);
+        final int hostWidth = TrioRenderer.outSignalWidth(signalHeight);
         if (hostWidth <= 0) {
             return;
         }
@@ -591,7 +620,7 @@ public final class TrioPreviewView extends View {
 
         final int save = canvas.save();
         canvas.translate(left, top);
-        TrioRenderer.drawOutSignal(canvas, drawW, drawH, reading[0], reading[1], foreground, a);
+        TrioRenderer.drawSignalColumn(canvas, drawW, drawH, reading[0], reading[1], foreground, type, a);
         canvas.restoreToCount(save);
     }
 }

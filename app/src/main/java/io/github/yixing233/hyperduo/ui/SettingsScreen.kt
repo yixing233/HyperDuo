@@ -62,6 +62,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -90,6 +92,7 @@ import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -184,6 +187,17 @@ import top.yukonga.miuix.kmp.utils.PressFeedbackType
  * rhythm or a shared row would sit differently depending on who drew it.
  */
 internal val SettingsItemMargin = PaddingValues(horizontal = 18.dp, vertical = 14.dp)
+
+/**
+ * Cap of the page content column, shared by the top bar.
+ *
+ * Every page renders through one phone-width column; on a wide window - a tablet
+ * in landscape - an uncapped column stretches every card edge to edge, and the two
+ * places that scale their height off the width (the drawing page's glyph preview
+ * and the About page's activation cards) balloon with it, which is what issue #56
+ * reports. Phone windows are narrower than this, so the cap never engages there.
+ */
+internal val PageContentWidth = 600.dp
 
 /**
  * Blur radius of the top bar, in dp.
@@ -385,6 +399,7 @@ fun SettingsScreen(repository: SettingsRepository) {
     // copy runs first, and the setting is only written once it succeeded.
     var installingFont by remember { mutableStateOf(false) }
     val fontContext = LocalContext.current
+    val fontResources = LocalResources.current
 
     val fontPicker = rememberLauncherForActivityResult(
         // OpenDocument rather than GetContent: it hands back a document URI that
@@ -406,13 +421,13 @@ fun SettingsScreen(repository: SettingsRepository) {
                         FontInstaller.remove(previous)
                     }
                     update { it.setFontPath(result.path) }
-                    showMessage(fontContext.getString(R.string.font_applied, result.name))
+                    showMessage(fontResources.getString(R.string.font_applied, result.name))
                 }
                 FontInstaller.Result.NotAFont ->
-                    showMessage(fontContext.getString(R.string.font_not_a_font))
+                    showMessage(fontResources.getString(R.string.font_not_a_font))
                 is FontInstaller.Result.Failed -> {
                     android.util.Log.w("HyperDuo", "font install failed: " + result.detail)
-                    showMessage(fontContext.getString(R.string.font_failed))
+                    showMessage(fontResources.getString(R.string.font_failed))
                 }
             }
             installingFont = false
@@ -693,7 +708,14 @@ private fun SettingsPage(
             // than the bar so its gradient has room to fade, and without a clip on the
             // parent that overflow is painted below the bar - a hard horizontal edge across
             // the top of the page.
-            Box(modifier = Modifier.clipToBounds()) {
+            // Capped to the content column like the list, and centred by the box:
+            // the large title then starts where the cards start instead of floating
+            // in the window margin. The blur layers above still span the full bar -
+            // they match THIS box, not the bar.
+            Box(
+                modifier = Modifier.clipToBounds(),
+                contentAlignment = Alignment.TopCenter,
+            ) {
                 if (barBlurSupported) {
                     // Light pass: present while the bar is expanded, gone once it collapses.
                     Box(
@@ -744,6 +766,7 @@ private fun SettingsPage(
                 }
                 TopAppBar(
                     title = pageTitle,
+                    modifier = Modifier.widthIn(max = PageContentWidth),
                     // Transparent on purpose: the bar's own background is now the two
                     // layers above (or the opaque fallback when shaders are unsupported),
                     // and a second opaque pass would hide the blur entirely.
@@ -768,9 +791,14 @@ private fun SettingsPage(
     ) { padding ->
         Box(
             Modifier.fillMaxSize()
-                // Record the list alone: the top bar samples this backdrop.
+                // The page surface moved here from the list: with the column capped
+                // below, only the list would paint it and the margins either side
+                // would fall through to the window behind.
+                .background(surfaceColor)
+                // Record the page, not just the list: the top bar samples this backdrop.
                 .kyantLayerBackdrop(pageBackdrop)
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
+            contentAlignment = Alignment.TopCenter,
         ) {
             SectionList(
                 contentPadding = PaddingValues(
@@ -1358,9 +1386,14 @@ private fun SectionList(
     LazyColumn(
         state = listState,
         modifier = Modifier
-            .fillMaxSize()
-            // Match the reference's opaque page surface while both pages animate.
-            .background(MiuixTheme.colorScheme.surface),
+            // The one funnel every page renders through: capping the column here
+            // centres it on wide windows (a tablet in landscape) instead of
+            // stretching it edge to edge. The surface it sits on is painted by the
+            // caller, so the margins either side read as page, not as window.
+            // Cap before the fill: fillMaxHeight pins the height constraints, and
+            // a cap after any fill would sit against already-pinned mins.
+            .widthIn(max = PageContentWidth)
+            .fillMaxHeight(),
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -1781,7 +1814,14 @@ private fun ActivatedRow(settings: TrioSettings, service: XposedService?) {
     val module = remember(context) { readModuleInfo(context) }
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        // Capped below the content column: both cells scale their height off this
+        // row's width through aspectRatio(1f), so at the full column each card
+        // would stand ~290dp tall - phone proportions are the reference, not the
+        // window.
+        modifier = Modifier
+            .fillMaxWidth()
+            .wrapContentWidth(Alignment.CenterHorizontally)
+            .widthIn(max = 460.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -2189,6 +2229,7 @@ internal fun IntSlider(
     onValueChange: (Int) -> Unit,
     step: Int = 1,
     valueTextSuffix: String? = null,
+    halfUnits: Boolean = false,
 ) {
     SliderPreference(
         value = value.toFloat(),
@@ -2202,7 +2243,8 @@ internal fun IntSlider(
         },
         title = title,
         summary = summary,
-        valueText = value.toString() + (valueTextSuffix ?: ""),
+        valueText = (if (halfUnits) (value / 2f).toString().removeSuffix(".0")
+                     else value.toString()) + valueTextSuffix.orEmpty(),
         enabled = enabled,
         valueRange = min.toFloat()..max.toFloat(),
         // NO discrete steps. Compose treats steps as the number of marks BETWEEN the

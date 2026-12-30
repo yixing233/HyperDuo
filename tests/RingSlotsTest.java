@@ -45,8 +45,17 @@ public final class RingSlotsTest {
     /** The ids in one zone, which is the priority order. */
     static int[] zone(TrioSettings s, int z) { return s.ringZones[z]; }
     public static void main(String[] args) throws Exception {
-        defaults(); encoding(); placement(); priority(); ownership(); pixels();
-        System.out.println("PASS: " + checks + " free-ring assertions");
+        defaults(); encoding(); placement(); priority(); ownership(); lowPriority();
+        System.out.println("PASS: " + checks + " placement and ownership assertions");
+        if (args.length == 0 || !"--logic-only".equals(args[0])) {
+            pixels();
+            inlineCharge();
+            signalColumn();
+            valueSizes();
+            largerReadings();
+            capsuleOutline();
+            System.out.println("PASS: " + checks + " free-ring assertions including pixels");
+        }
     }
 
     /** A fresh install starts blank; nothing is shipped in any zone. */
@@ -61,27 +70,37 @@ public final class RingSlotsTest {
 
     /** The string encoding: round trip, tolerance for junk, and the migration from ints. */
     static void encoding() {
-        int[][] zones = { { Prefs.PART_VALUE, Prefs.PART_WIFI }, { Prefs.PART_MOBILE }, {} };
+        // Zone 1 carries the value rather than the mobile row: decode's repair
+        // moves a stored middle signal row to the bottom band by design, so a
+        // mobile fixture here would not (and should not) survive as-is.
+        int[][] zones = { { Prefs.PART_VALUE, Prefs.PART_WIFI }, { Prefs.PART_VALUE }, {} };
         String encoded = Prefs.encodeLayout(zones);
-        ok("3,1|2|".equals(encoded), "the encoding keeps order and empty zones: " + encoded);
+        ok("3,1|3||".equals(encoded), "the encoding keeps order and empty zones: " + encoded);
         int[][] back = Prefs.decodeLayout(encoded);
         for (int z = 0; z < 3; z++) {
             ok(Arrays.equals(back[z], zones[z]), "zone " + z + " survives the round trip");
         }
         // Order is the data, so it must not be normalised into sorted order.
-        int[][] ordered = { { Prefs.PART_MOBILE, Prefs.PART_VALUE }, {}, {} };
+        // Value and wifi rather than the mobile row: decoding migrates the
+        // legacy mobile id to a SIM id under the dual-SIM model, and the point
+        // here is order, not migration.
+        int[][] ordered = { { Prefs.PART_VALUE, Prefs.PART_WIFI }, {}, {} };
         ok(Arrays.equals(Prefs.decodeLayout(Prefs.encodeLayout(ordered))[0], ordered[0]),
                 "a deliberately reversed list stays reversed");
 
         // Junk is dropped piece by piece rather than rejecting the whole layout: one
         // damaged entry must not blank the other two zones.
-        int[][] tolerant = Prefs.decodeLayout("3,x,99,0,-1,1|2|");
+        int[][] tolerant = Prefs.decodeLayout("3,x,99,0,-1,1|2||");
         ok(Arrays.equals(tolerant[0], new int[] { Prefs.PART_VALUE, Prefs.PART_WIFI }),
                 "unknown ids are dropped, the rest of the zone survives");
-        ok(Arrays.equals(tolerant[1], new int[] { Prefs.PART_MOBILE }), "a clean zone is untouched");
+        // The mobile row sat in the middle section, so decoding both repairs it
+        // down to the bottom band and migrates the legacy id to a SIM id.
+        ok(Arrays.equals(tolerant[2], new int[] { Prefs.PART_SIM_1 }),
+                "a middle signal row is repaired to the bottom as a SIM id");
+        ok(tolerant[1].length == 0, "the middle section is emptied by the repair");
         // A duplicate in one zone would draw the same thing twice and make the priority
         // list ambiguous about which copy wins.
-        int[][] dupe = Prefs.decodeLayout("3,3,1||");
+        int[][] dupe = Prefs.decodeLayout("3,3,1|||");
         ok(Arrays.equals(dupe[0], new int[] { Prefs.PART_VALUE, Prefs.PART_WIFI }),
                 "a duplicate inside one zone is collapsed");
         ok(Prefs.decodeLayout(null)[0].length == 0, "null decodes to empty");
@@ -92,8 +111,10 @@ public final class RingSlotsTest {
         String fourBit = Prefs.migrateLayout(String.valueOf(
                 Prefs.packRingParts(Prefs.PART_VALUE, Prefs.PART_WIFI, Prefs.PART_MOBILE)), null);
         int[][] migrated = Prefs.decodeLayout(fourBit);
+        // The legacy mobile id migrates to a SIM id; the wifi row keeps its
+        // middle placement (repair moves mobile-family rows only).
         ok(migrated[0][0] == Prefs.PART_VALUE && migrated[1][0] == Prefs.PART_WIFI
-                && migrated[2][0] == Prefs.PART_MOBILE,
+                && migrated[2][0] == Prefs.PART_SIM_1,
                 "the four-bit layout migrates every zone");
         for (int z = 0; z < 3; z++) {
             ok(migrated[z].length == 1, "migration produces one candidate per non-empty zone");
@@ -103,7 +124,7 @@ public final class RingSlotsTest {
         String threeBit = Prefs.migrateLayout(null, String.valueOf(1 | 3 << 3 | 2 << 6));
         int[][] old = Prefs.decodeLayout(threeBit);
         ok(old[0][0] == Prefs.PART_WIFI && old[1][0] == Prefs.PART_VALUE
-                && old[2][0] == Prefs.PART_MOBILE, "the three-bit layout migrates to the same zones");
+                && old[2][0] == Prefs.PART_SIM_1, "the three-bit layout migrates to the same zones");
         ok(Prefs.decodeLayout(Prefs.migrateLayout(null, null))[0].length == 0,
                 "no stored layout at all migrates to empty");
         // -1 was the automatic-layout sentinel; there is no automatic layout to restore, and
@@ -112,8 +133,11 @@ public final class RingSlotsTest {
                 "the retired automatic sentinel migrates to empty");
 
         // Transport: every zone shape survives the bundle and the remote key update.
+        // The fixture's middle "2" decodes away (repair moves it to the bottom,
+        // where the SIM row already holds its migrated id), so the transported
+        // shape is the three-zone remnant the current model actually keeps.
         TrioSettings s = base();
-        s.ringZones = Prefs.decodeLayout("3,1|2|7,8");
+        s.ringZones = Prefs.decodeLayout("3,1|7,8|");
         ok(Arrays.deepEquals(s.copy().ringZones, s.ringZones), "copy keeps the lists");
         ok(TrioSettings.fromBundle(s.toBundle()).equals(s), "bundle round trip");
         TrioSettings other = base();
@@ -182,14 +206,21 @@ public final class RingSlotsTest {
         ok(on.showWifi, "placing the arcs switches them on");
         ok(!off.showWifi, "the input is not mutated");
 
-        // The picker offers everything legal in the ring, and every piece fits every zone.
+        // Placement accepts whatever the zone accepts - the retired aggregate
+        // meter included, because stored layouts may still hold it. The picker
+        // is stricter: it offers the accepted AND unretired set. The middle
+        // band refuses signal rows, so "everything everywhere" is no longer
+        // the rule for either.
         for (TrioZones.Zone z : TrioZones.Zone.values()) {
             for (TrioZones.Part part : TrioZones.Part.values()) {
+                final boolean accepted = TrioZones.ringAccepts(z, part);
                 TrioSettings placed = TrioZones.withPiece(base(), z.ordinal(), part);
-                ok(zone(placed, z.ordinal())[0] == TrioZones.encodePart(part),
-                        "every component fits every zone: " + part + "/" + z);
-                ok(TrioZones.placementChoices(z, base(), 0).contains(part),
-                        "picker offers components without live SIMs");
+                final int[] landed = zone(placed, z.ordinal());
+                ok((landed.length > 0 && landed[0] == TrioZones.encodePart(part)) == accepted,
+                        "placement succeeds exactly for the accepted: " + part + "/" + z);
+                ok(TrioZones.placementChoices(z, base(), 0).contains(part)
+                                == (accepted && TrioZones.placeableParts().contains(part)),
+                        "picker offers the accepted and unretired: " + part + "/" + z);
             }
         }
     }
@@ -235,77 +266,450 @@ public final class RingSlotsTest {
                 "and the percentage steps in while idle");
     }
 
-    /** Ownership: the native handoff follows the LAYOUT, not the frame. */
-    static void ownership() {
+    static void lowPriority() {
         TrioSettings s = base();
-        TrioAppearance a = TrioAppearance.of(s);
-        ok(!a.ownsWifi() && !a.drawsBolt() && !a.signalDots() && !a.ownsValue(),
-                "an empty layout releases all native components");
-        ok(a.handsBackPercentage(), "the percentage uses the native display setting");
-
-        // A piece placed ANYWHERE claims its native view, even on a frame where a
-        // higher-priority candidate happens to be drawing that zone instead. Asking about
-        // the frame would make the native icon flicker as the fallback chain moved.
-        s = base();
-        s = TrioZones.withPiece(s, 0, TrioZones.Part.WIFI);
-        s = TrioZones.withPiece(s, 0, TrioZones.Part.VALUE);   // VALUE leads
-        s.showWifi = false;                                    // so WIFI never draws
-        a = TrioAppearance.of(s);
-        ok(a.hasRingPart(Prefs.PART_WIFI), "a placed piece is still owned when it cannot draw");
-        ok(!a.ownsWifi(), "but its own switch still gates the handoff");
-        s.showWifi = true;
-        ok(TrioAppearance.of(s).ownsWifi(), "switched on, the placed piece claims the native view");
-
-        s = base();
-        s = TrioZones.withPiece(s, 1, TrioZones.Part.CLOCK);
-        ok(TrioAppearance.of(s).hidesStatusClock(), "a placed clock takes the native clock");
-        ok(!TrioAppearance.of(base()).hidesStatusClock(), "an empty layout releases it");
-
-        s = base();
-        s = TrioZones.withPiece(s, 1, TrioZones.Part.WIFI);
-        s.enabled = false;
-        ok(!TrioAppearance.of(s).hidesNativeBolt() && !TrioAppearance.of(s).handsBackPercentage(),
-                "master off owns no battery subview");
-
-        // The two per-card rows: independent switches, independent zones.
-        s = base();
-        s = TrioZones.withPiece(s, 0, TrioZones.Part.SIM_1);
-        s = TrioZones.withPiece(s, 2, TrioZones.Part.SIM_2);
-        s.showSim1 = s.showSim2 = false;
-        a = TrioAppearance.of(s);
-        ok(!a.drawsSim1() && !a.drawsSim2(), "placed cards draw nothing until their switches are on");
-        s.showSim1 = true;
-        a = TrioAppearance.of(s);
-        ok(a.drawsSim1() && !a.drawsSim2(), "the cards are switched independently");
-        ok(a.foldsMobile(), "a drawn card takes the native mobile slot");
-        s.showSim1 = false;
-        ok(!TrioAppearance.of(s).foldsMobile(), "with both cards off nothing claims the slot");
-        ok(TrioAppearance.of(s).hasRingPart(Prefs.PART_SIM_1),
-                "the switch never clears the placement");
-
-        // Placement is the only switch now. There is no "out of ring" mode to put a piece in:
-        // a card that is not placed draws nothing and hands the reading back to MIUI, which
-        // is what "zero cards placed" means rather than a position the user selects.
-        s = base();
-        ok(!TrioAppearance.of(s).drawsSim1(), "an unplaced card draws nothing");
-        ok(!TrioAppearance.of(s).foldsMobile(), "and claims no native slot");
-        s = TrioZones.withPiece(s, 0, TrioZones.Part.SIM_1);
-        s.showSim1 = true;
-        ok(TrioAppearance.of(s).drawsSim1(), "placing it is what makes it draw");
-        ok(TrioAppearance.of(s).foldsMobile(), "and what claims the native slot");
+        s.ringZones = Prefs.decodeLayout("7|1,5,3|8|");
+        ok(!s.lowShowsValue && TrioAppearance.of(s).ring(10, false, 3, "5G", 2).wifi,
+                "#68 opt-in keeps the original Wi-Fi winner");
+        TrioSettings on = s.copy();
+        on.lowShowsValue = true;
+        ok(!s.equals(on) && on.copy().lowShowsValue && TrioSettings.fromBundle(on.toBundle()).lowShowsValue,
+                "#68 setting survives copy and broadcast");
+        ok(s.applyKeyFrom(on, Prefs.KEY_LOW_SHOWS_VALUE) && s.lowShowsValue, "#68 live update");
+        for (int threshold : new int[]{5, 20, 40, 50}) {
+            s.lowThreshold = threshold;
+            TrioAppearance a = TrioAppearance.of(s);
+            for (int level : new int[]{threshold + 1, threshold, threshold - 1, 0, -1, threshold + 1}) {
+                for (int wifi : new int[]{-1, 3}) {
+                    boolean low = level >= 0 && level <= threshold;
+                    TrioAppearance.Ownership o = a.ownership(level, false, wifi, "5G", 2,
+                            wifi >= 0, true, false);
+                    ok(o.value == low && o.wifi == (!low && wifi >= 0) && o.type == (!low && wifi < 0),
+                            "#68 handoff at " + level + "/" + threshold + " wifi=" + wifi);
+                }
+            }
+            ok(Arrays.equals(a.ringZones[1], new int[]{1,5,3}), "#68 order survives recovery");
+        }
+        s.showValue = false;
+        ok(TrioAppearance.of(s).ring(10, false, 3, "5G", 2).wifi, "#68 respects hidden percentage");
+        s.showValue = true;
+        s.ringZones = Prefs.decodeLayout("3|1,5||");
+        ok(TrioAppearance.of(s).ring(10, false, 3, "5G", 2).wifi, "#68 no duplicate from another band");
+        s.chargingShowsValue = true;
+        ok(TrioAppearance.of(s).ring(90, true, 3, "5G", 2).valueInCentre, "#68 charging still independent");
+        s.trioStyle = Prefs.STYLE_CAPSULE;
+        s.ringZones = Prefs.decodeLayout("|1,5,3||");
+        ok(TrioAppearance.of(s).ownership(10, false, 3, "5G", 2, true, true, false).wifi,
+                "#68 capsule retains its own priority");
     }
 
-    static BufferedImage draw(TrioSettings s, TrioAppearance.Ring r) throws Exception {
+    /** Ownership follows the final frame, never the mere presence of a candidate. */
+    static void ownership() {
+        TrioSettings s = base();
+        ok(owned(s, false, 3).mask == 0, "an empty ring replaces no native component");
+        s.ringZones = Prefs.decodeLayout("3,1|||");
+        TrioAppearance a = TrioAppearance.of(s);
+        ok(a.hasRingPart(Prefs.PART_WIFI), "the losing candidate stays configured");
+        ok(!owned(s, false, 3).wifi && owned(s, false, 3).value,
+                "a drawable percentage hands the lower-priority Wi-Fi back");
+        s.showValue = false;
+        ok(owned(s, false, 3).wifi, "Wi-Fi takes ownership when the head cannot draw");
+        s.showValue = true;
+        s.ringZones[2] = new int[] { Prefs.PART_WIFI };
+        ok(owned(s, false, 3).wifi, "winning in another drawn zone still owns Wi-Fi");
+
+        s.ringZones = Prefs.decodeLayout("4,1|||");
+        ok(owned(s, false, 3).wifi && !owned(s, false, 3).bolt,
+                "idle frame draws Wi-Fi rather than the unavailable bolt");
+        ok(!owned(s, true, 3).wifi && owned(s, true, 3).bolt,
+                "charging swaps Wi-Fi ownership for bolt ownership without a settings edit");
+        ok(!owned(s, false, -1).wifi, "no Wi-Fi reading cannot claim a native icon");
+        s.ringZones = Prefs.decodeLayout("3,4|||");
+        ok(!owned(s, true, 3).bolt, "a placed but displaced bolt is handed back");
+
+        s.ringZones = Prefs.decodeLayout("|1||");
+        s.chargingShowsValue = true;
+        ok(owned(s, false, 3).wifi, "Wi-Fi wins the configured centre while idle");
+        ok(!owned(s, true, 3).wifi && owned(s, true, 3).value,
+                "charging's final centre override releases the displaced Wi-Fi");
+        s.chargingShowsValue = false;
+
+        s.showSim1 = s.showSim2 = true;
+        s.ringZones = Prefs.decodeLayout("3,7||3,8|");
+        ok(!owned(s, false, 3).mobile, "two losing SIM candidates claim no native slot");
+        s.ringZones[2] = new int[] { Prefs.PART_SIM_2 };
+        ok(owned(s, false, 3).mobile, "one winning SIM row claims the native mobile group");
+        s.showSim2 = false;
+        ok(!owned(s, false, 3).mobile, "switching the winning row off releases mobile");
+
+        s.ringZones = Prefs.decodeLayout("|1,6||");
+        ok(TrioAppearance.of(s).usesClock(), "a queued clock keeps its time string ready");
+        ok(!owned(s, false, 3).clock, "Wi-Fi winning over the clock leaves the native clock");
+        ok(owned(s, false, -1).clock, "the clock fallback takes over when Wi-Fi loses ink");
+        ok(!TrioAppearance.of(s).ownership(79, false, -1, "5G", 2, false, false, false).clock,
+                "an unformatted clock cannot hide the system's time");
+        s.ringZones = Prefs.decodeLayout("3,5|||");
+        ok(!owned(s, false, 3).type, "a lower-priority network type is handed back");
+        s.ringZones = Prefs.decodeLayout("5,3|||");
+        ok(owned(s, false, 3).type, "a winning type is owned");
+        ok(!TrioAppearance.of(s).ownership(79, false, 3, "", 2, true, true, false).type,
+                "an unavailable type is not owned");
+
+        s.ringZones = Prefs.decodeLayout("|||1,6");
+        ok(owned(s, false, 3).mask == 0 && !TrioAppearance.of(s).usesClock(),
+                "the ring never claims the capsule's undrawn LEFT cell");
+        s.ringZones = Prefs.decodeLayout("1|6|7|");
+        s.enabled = false;
+        ok(owned(s, true, 3).mask == 0, "master off releases every native component");
+        s.enabled = s.showSim1 = true;
+        TrioAppearance.Ownership island = TrioAppearance.of(s)
+                .ownership(79, true, 3, "5G", 2, true, true, true);
+        ok(!island.wifi && !island.clock && !island.bolt && !island.value,
+                "the hidden island glyph claims no visible in-glyph reading");
+        ok(island.mobile && island.outSignal, "the island's existing signal fallback stays owned");
+        s.signalMode = Prefs.SIGNAL_OUT_RING;
+        s.stackedSignal = false;
+        ok(!owned(s, false, 3).mobile, "native out-of-ring signal remains native");
+        s.stackedSignal = true;
+        ok(owned(s, false, 3).mobile && owned(s, false, 3).outSignal,
+                "the explicit stacked reading owns the mobile group");
+
+        s = base();
+        s.trioStyle = Prefs.STYLE_CAPSULE;
+        s.ringZones = Prefs.decodeLayout("|3,4||1,6");
+        ok(owned(s, true, 3).wifi && owned(s, true, 3).value
+                        && !owned(s, true, 3).bolt && !owned(s, true, 3).clock,
+                "capsule left and right use their actual independent winners");
+        ok(owned(s, false, -1).clock, "capsule clock behind Wi-Fi becomes the real winner");
+        s.showSim1 = true;
+        s.ringZones = Prefs.decodeLayout("3,7|||");
+        ok(!owned(s, false, 3).mobile, "capsule's losing signal candidate is not a dot row");
+        s.ringZones = Prefs.decodeLayout("7,3|||");
+        ok(owned(s, false, 3).mobile, "capsule's actual dot band owns mobile");
+        s.ringZones = Prefs.decodeLayout("4|||");
+        ok(owned(s, false, 3).mask == 0 && !TrioAppearance.of(s).usesClock(),
+                "configured but unavailable candidates must not resurrect the legacy layout");
+        s.ringZones = Prefs.decodeLayout(Prefs.EMPTY_LAYOUT);
+        ok(owned(s, false, 3).clock && owned(s, false, 3).wifi,
+                "untouched capsule keeps the shipped clock and Wi-Fi fallback");
+        ok(owned(s, true, 3).bolt && !owned(s, true, 3).wifi,
+                "legacy capsule also releases Wi-Fi when charging displaces it");
+
+        s.trioStyle = Prefs.STYLE_RECT;
+        s.ringZones = Prefs.decodeLayout("4|||");
+        ok(owned(s, false, 3).wifi && !owned(s, true, 3).wifi,
+                "rectangle ownership follows its bolt-before-Wi-Fi arbitration too");
+    }
+
+    static TrioAppearance.Ownership owned(TrioSettings s, boolean charging, int wifiLevel) {
+        return TrioAppearance.of(s).ownership(79, charging, wifiLevel, "5G", 2,
+                wifiLevel >= 0, true, false);
+    }
+
+    static BufferedImage draw(TrioSettings s, TrioAppearance.Ring r, int level,
+                              boolean batteryOnly) throws Exception {
         BufferedImage image = new BufferedImage(SIZE, SIZE, BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = image.createGraphics();
         Canvas c = new Canvas(g); c.scale(4f, 4f);
+        if (batteryOnly) {
+            // Clearing parts[2] closes the bottom opening and changes both arcs.
+            // Render the same battery underneath the original, unmodified frame.
+            Method battery = TrioRenderer.class.getDeclaredMethod("drawBattery", Canvas.class,
+                    int.class, int.class, int.class, TrioAppearance.class,
+                    float.class, float.class, float.class, float.class);
+            battery.setAccessible(true);
+            battery.invoke(null, c, level, 0xffff0000, 0xffffffff, TrioAppearance.of(s),
+                    r.gapStart(), r.gapEnd(), r.sweep(), r.arcStart());
+            g.dispose(); return image;
+        }
         Method draw = TrioRenderer.class.getDeclaredMethod("drawFreeRing", Canvas.class, int.class,
                 boolean.class, int.class, int.class, int[].class, String.class, int.class,
                 int.class, TrioAppearance.class, TrioAppearance.Ring.class);
         draw.setAccessible(true);
-        draw.invoke(null, c, 100, false, 3, 4, new int[] {2, 4}, "5GA", 0xffff0000,
+        draw.invoke(null, c, level, false, 3, 4, new int[] {2, 4}, "5GA", 0xffff0000,
                 0xffffffff, TrioAppearance.of(s), r);
         g.dispose(); return image;
+    }
+
+    static void signalColumn() {
+        TrioSettings s = base();
+        s.stackedSignal = s.typeOnSignal = s.typeHideOnWifi = true;
+        s.signalMode = Prefs.SIGNAL_OUT_RING;
+        s.mobileTypeMode = Prefs.MOBILE_TYPE_OUT_RING;
+        TrioAppearance a = TrioAppearance.of(TrioSettings.fromBundle(s.toBundle(), base()));
+        int h = 100, w = TrioRenderer.outSignalWidth(h);
+        int total = TrioRenderer.signalColumnHeight(h, "5GA", a);
+        ok(total > h, "combined column reserves a label row");
+        ok(TrioRenderer.signalColumnHeight(h, a.visibleType("5GA", true), a) == h,
+                "hiding type on Wi-Fi releases the label row");
+        BufferedImage full = new BufferedImage(w, total, BufferedImage.TYPE_INT_ARGB);
+        BufferedImage bars = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D f = full.createGraphics(), b = bars.createGraphics();
+        TrioRenderer.drawSignalColumn(new Canvas(f), w, total, 4, 2, -1, "5GA", a);
+        TrioRenderer.drawOutSignal(new Canvas(b), w, h, 4, 2, -1, a);
+        f.dispose();
+        b.dispose();
+        int labelInk = 0, changed = 0;
+        for (int y = 0; y < total; y++) for (int x = 0; x < w; x++) {
+            if (y < total - h) {
+                if ((full.getRGB(x, y) >>> 24) != 0) labelInk++;
+            } else if (full.getRGB(x, y) != bars.getRGB(x, y - total + h)) changed++;
+        }
+        ok(labelInk > 0 && changed == 0, "type above both SIM rows leaves their pixels unchanged");
+    }
+
+    static void inlineCharge() throws Exception {
+        TrioSettings s = TrioZones.withPiece(base(), 1, TrioZones.Part.VALUE);
+        s.inlineBolt = true;
+        s.valueSize = Prefs.MAX_RING_VALUE_SIZE;
+        s.valueWeight = 900;
+        s.ringStroke = Prefs.MAX_RING_STROKE;
+        TrioAppearance a = TrioAppearance.of(s);
+        ok(!a.ring(79, false, -1, "", 2).bolt, "idle value has no lightning");
+        for (int level : new int[] { 9, 79, 100 }) {
+            TrioAppearance.Ring r = a.ring(level, true, -1, "", 2);
+            ok(r.inlineBolt && r.bolt, "inline charge owns lightning");
+            BufferedImage full = draw(s, r, level, false);
+            BufferedImage battery = draw(s, r, level, true);
+            int left = 0, right = 0, overlap = 0;
+            for (int y = 0; y < SIZE; y++) for (int x = 0; x < SIZE; x++) {
+                int bg = battery.getRGB(x, y);
+                if (bg == full.getRGB(x, y)) continue;
+                if ((bg >>> 24) != 0) overlap++;
+                if (x < SIZE / 2) left++; else right++;
+            }
+            ok(left > 0 && right > 0 && overlap == 0, "inline charge clears ring at " + level);
+        }
+        s = TrioZones.withPiece(s, 0, TrioZones.Part.BOLT);
+        TrioAppearance.Ring explicit = TrioAppearance.of(s).ring(79, true, -1, "", 2);
+        ok(explicit.bolt && !explicit.inlineBolt, "explicit lightning wins without duplication");
+    }
+
+    /** Height of the actual percentage, with the identical battery subtracted. */
+    static int valueHeight(int z, int level, int middle, int ends, int stroke) throws Exception {
+        return valueHeight(z, level, middle, ends, stroke, Prefs.DEF_VALUE_WEIGHT);
+    }
+
+    static int valueHeight(int z, int level, int middle, int ends, int stroke, int weight) throws Exception {
+        TrioSettings s = TrioZones.withPiece(base(), z, TrioZones.Part.VALUE);
+        s.valueWeight = weight;
+        s.ringStroke = stroke;
+        s.valueSize = middle;
+        s.valueEndSize = ends;
+        TrioAppearance.Ring r = TrioAppearance.of(s).ring(level, false, 3, "5G", 2);
+        BufferedImage full = draw(s, r, level, false);
+        BufferedImage battery = draw(s, r, level, true);
+        int first = SIZE, last = -1, overlap = 0;
+        for (int y = 0; y < SIZE; y++) for (int x = 0; x < SIZE; x++) {
+            int bg = battery.getRGB(x, y);
+            if (bg == full.getRGB(x, y)) continue;
+            first = Math.min(first, y);
+            last = Math.max(last, y);
+            if ((bg >>> 24) != 0) overlap++;
+        }
+        String label = " zone=" + z + " level=" + level + " middle=" + middle
+                + " ends=" + ends + " stroke=" + stroke;
+        ok(first > 0 && last >= first && last < SIZE - 1, "percentage visible and unclipped" + label);
+        ok(overlap == 0, "percentage clears the ring" + label);
+        if (z == 0) ok(last < 4 * TrioGeometry.ZONE_CUT_TOP, "top stays in its band" + label);
+        if (z == 2) ok(first >= 4 * TrioGeometry.ZONE_CUT_BOTTOM, "bottom stays in its band" + label);
+        return last - first + 1;
+    }
+
+    static void valueSizes() throws Exception {
+        int max = Prefs.MAX_RING_VALUE_SIZE, endMax = Prefs.MAX_RING_VALUE_END_SIZE;
+        TrioSettings s = base();
+        s.valueSize = max;
+        s.valueEndSize = endMax;
+        TrioSettings delivered = TrioSettings.fromBundle(s.toBundle(), base());
+        ok(delivered.valueSize == max && delivered.valueEndSize == endMax,
+                "both size settings survive delivery to SystemUI");
+        for (int z : new int[]{0, 2}) {
+            int previous = valueHeight(z, 64, 16, 36, 14);
+            for (int size = 37; size <= endMax; size++) {
+                int current = valueHeight(z, 64, 16, size, 14);
+                ok(current > previous, "#64: each opening step grows at " + size + " in " + z);
+                previous = current;
+            }
+            ok(previous == valueHeight(z, 64, max, endMax, 14), "centre slider leaves openings alone");
+        }
+        for (int level : new int[]{8, 64}) {
+            int large = valueHeight(1, level, max, 16, 14);
+            ok(large > valueHeight(1, level, 56, 16, 14), "#54/#66: larger centre for " + level);
+            ok(large == valueHeight(1, level, max, endMax, 14), "openings leave centre alone");
+        }
+        for (int stroke : new int[]{3, 13, 16}) {
+            int oldHeight = valueHeight(1, 65, 56, 36, stroke, 900);
+            int newHeight = valueHeight(1, 65, max, 36, stroke, 900);
+            ok(newHeight > oldHeight, "bold two-digit centre grows past the old ceiling");
+        }
+        for (int stroke : new int[]{3, 14, 16}) for (int z = 0; z < 3; z++) {
+            int previous = 0;
+            for (int size : new int[]{16, 36, 38, 40, 41, 42, 56, 64, 80}) {
+                if (z != 1 && size > endMax) break;
+                int current = valueHeight(z, 100, size, Math.min(size, endMax), stroke);
+                ok(current >= previous, "100 fits without reverse steps in zone " + z);
+                previous = current;
+            }
+        }
+    }
+
+    static void largerReadings() throws Exception {
+        for (TrioZones.Part part : new TrioZones.Part[]{TrioZones.Part.TYPE, TrioZones.Part.CLOCK}) {
+            TrioSettings s = TrioZones.withPiece(base(), 1, part);
+            s.typeWeight = s.clockWeight = 900;
+            int previous = 0;
+            for (int size : new int[]{44, 64}) {
+                s.typeSize = s.clockSize = size;
+                TrioSettings delivered = TrioSettings.fromBundle(s.toBundle(), base());
+                ok(delivered.clockSize == size && delivered.typeSize == size, "#66 ring size delivery");
+                TrioAppearance.Ring r = TrioAppearance.of(s).ring(65, false, -1, "5GA", 2);
+                BufferedImage full = draw(s, r, 65, false);
+                BufferedImage bg = draw(s, r, 65, true);
+                int first = SIZE, last = -1, overlap = 0;
+                for (int y = 0; y < SIZE; y++) for (int x = 0; x < SIZE; x++) {
+                    if (bg.getRGB(x, y) == full.getRGB(x, y)) continue;
+                    first = Math.min(first, y);
+                    last = Math.max(last, y);
+                    if ((bg.getRGB(x, y) >>> 24) != 0) overlap++;
+                }
+                ok(last - first + 1 > previous && overlap == 0, "#66 ring growth and clearance " + part);
+                previous = last - first + 1;
+            }
+        }
+
+        int saved = TrioGeometry.capsuleLength();
+        try {
+            TrioSettings s = base();
+            s.trioStyle = Prefs.STYLE_CAPSULE;
+            s.clockSize = s.valueSize = s.typeSize = 80;
+            s.clockWeight = s.valueWeight = s.typeWeight = 900;
+            TrioSettings received = TrioSettings.fromBundle(s.toBundle(), base());
+            ok(received.clockSize == 80 && received.valueSize == 80 && received.typeSize == 80,
+                    "#66 capsule size delivery");
+            for (int length : new int[]{-30, -14, 60}) {
+                TrioGeometry.setCapsuleLength(length);
+                for (String layout : new String[]{"|3||6", "|6||3", "|5||6", "|3||5"}) {
+                    s.ringZones = Prefs.decodeLayout(layout);
+                    int left = s.ringZones[3][0];
+                    String leftLabel = left == 6 ? TrioState.sClockText : left == 3 ? "100" : "5GA";
+                    s.typeSuffixScale = 100;
+                    for (int inward : new int[]{0, 8}) {
+                        s.capsuleLeftDx = inward;
+                        s.capsuleRightDx = -inward;
+                        assertCapsuleGap(s, leftLabel, length + "/" + layout + "/" + inward);
+                    }
+                }
+            }
+        } finally {
+            TrioGeometry.setCapsuleLength(saved);
+        }
+    }
+
+    // Paint the two runs in separate colours, keeping both present during fitting.
+    static void assertCapsuleGap(TrioSettings s, String leftLabel, String frame) throws Exception {
+        Method draw = TrioRenderer.class.getDeclaredMethod("drawCapsuleLayout", Canvas.class,
+                int.class, boolean.class, boolean.class, int.class, int.class, String.class,
+                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class);
+        draw.setAccessible(true);
+        BufferedImage image = new BufferedImage(900, 340, BufferedImage.TYPE_INT_ARGB);
+        Graphics2D g = image.createGraphics();
+        Canvas canvas = new Canvas(g) {
+            @Override public void drawText(String text, float x, float y, android.graphics.Paint paint) {
+                paint.setColor(leftLabel.equals(text) ? 0xffff0000 : 0xff0000ff);
+                super.drawText(text, x, y, paint);
+            }
+        };
+        canvas.scale(4, 4);
+        canvas.translate(10, 10);
+        draw.invoke(null, canvas, 100, false, false, -1, 4, "5GA", new int[]{4,4},
+                2, 0xff00ff00, 0xff00ff00, TrioAppearance.of(s), false);
+        g.dispose();
+        int end = -1, start = image.getWidth();
+        for (int y = 0; y < image.getHeight(); y++) for (int x = 0; x < image.getWidth(); x++) {
+            int pixel = image.getRGB(x, y);
+            if ((pixel & 0xff0000) != 0) end = Math.max(end, x);
+            if ((pixel & 0xff) != 0) start = Math.min(start, x);
+        }
+        ok(end >= 0 && start < image.getWidth() && start - end >= 12,
+                "#66 visible separated readings " + frame + " edges " + end + "/" + start);
+    }
+
+    /** #58/#62: compare the gauge to its empty track, including the arc tangencies. */
+    static void capsuleOutline() throws Exception {
+        Method draw = TrioRenderer.class.getDeclaredMethod("drawCapsuleLayout", Canvas.class,
+                int.class, boolean.class, boolean.class, int.class, int.class, String.class,
+                int[].class, int.class, int.class, int.class, TrioAppearance.class, boolean.class);
+        draw.setAccessible(true);
+        TrioSettings s = base();
+        s.trioStyle = Prefs.STYLE_CAPSULE;
+        s.showSim1 = s.showSim2 = true;
+        s.trackAlpha = 64;
+        int saved = TrioGeometry.capsuleLength();
+        try {
+            for (int length : new int[]{Prefs.MIN_CAPSULE_LENGTH, -14, 0, Prefs.MAX_CAPSULE_LENGTH}) {
+                TrioGeometry.setCapsuleLength(length);
+                for (int stroke : new int[]{13, Prefs.MAX_RING_STROKE}) {
+                    s.ringStroke = stroke;
+                    for (String layout : new String[]{"7||8|", "5||8|", "|3||"}) {
+                        s.ringZones = Prefs.decodeLayout(layout);
+                        int previous = -1;
+                        BufferedImage empty = null;
+                        for (int level : new int[]{0, 25, 50, 80, 99, 100}) {
+                            BufferedImage image = new BufferedImage(900, 340, BufferedImage.TYPE_INT_ARGB);
+                            Graphics2D g = image.createGraphics();
+                            Canvas c = new Canvas(g);
+                            c.scale(4f, 4f);
+                            c.translate(10, 10);
+                            draw.invoke(null, c, level, false, false, -1, 4, "5G",
+                                    new int[]{4,4}, 2, 0x80ff0000, 0xff0000ff, TrioAppearance.of(s), false);
+                            g.dispose();
+                            if (level == 0) empty = image;
+                            // The blue text and dots never contribute red. A double stroke
+                            // raises alpha above the single charge + track composite (160).
+                            int red = 0, maxAlpha = 0;
+                            for (int y = 0; y < image.getHeight(); y++) {
+                                for (int x = 0; x < image.getWidth(); x++) {
+                                    int pixel = image.getRGB(x, y);
+                                    if ((pixel & 0xff0000) != 0) {
+                                        maxAlpha = Math.max(maxAlpha, pixel >>> 24);
+                                        red++;
+                                    }
+                                }
+                            }
+                            String frame = length + "/" + stroke + "/" + layout + "/" + level;
+                            // On a closed bottom, the round tips can already meet at 99%.
+                            ok(red > previous || (level == 100 && layout.equals("|3||") && red == previous),
+                                    "charge increases through 100% " + frame
+                                    + " red=" + red + " previous=" + previous + " max=" + maxAlpha);
+                            ok(maxAlpha <= (level == 100 ? 128 : 160),
+                                    "no overpaint at joins " + frame + " alpha=" + maxAlpha);
+                            previous = red;
+                            if (level == 100) {
+                                int right = Math.round((TrioGeometry.capRight() + 10) * 4);
+                                ok((image.getRGB(right, 162) & 0xff0000) != 0, "full right arc " + frame);
+                                // Check the entire return arc down to the last pixel by the
+                                // bottom dots. A centre sample alone misses the grey tail.
+                                if (layout.contains("8")) {
+                                    int start = Math.round((TrioGeometry.capFlatRight() + 10) * 4);
+                                    int sampled = 0, unfilled = 0;
+                                    for (int y = 162; y < image.getHeight(); y++) {
+                                        for (int x = start; x < image.getWidth(); x++) {
+                                            if ((empty.getRGB(x, y) >>> 24) != s.trackAlpha) continue;
+                                            sampled++;
+                                            if ((image.getRGB(x, y) & 0xff0000) == 0) unfilled++;
+                                        }
+                                    }
+                                    ok(sampled > 0 && unfilled == 0, "no grey tail " + frame);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        } finally {
+            TrioGeometry.setCapsuleLength(saved);
+        }
     }
 
     static void pixels() throws Exception {
@@ -313,14 +717,26 @@ public final class RingSlotsTest {
             for (int stroke : new int[] {4, 8, 16}) for (int size : new int[] {18, 90}) {
                 TrioSettings s = TrioZones.withPiece(base(), zone.ordinal(), part);
                 s.ringStroke = s.arcStroke = stroke;
-                s.valueSize = s.typeSize = s.clockSize = size;
+                s.valueSize = s.valueEndSize = s.typeSize = s.clockSize = size;
                 s.valueWeight = s.typeWeight = s.clockWeight = size == 18 ? 100 : 900;
+                // A pair the band refuses (a signal row in the middle) never
+                // lands; there is no occupant and nothing to render for it.
+                if (zone(s, zone.ordinal()).length == 0) {
+                    TrioAppearance empty = TrioAppearance.of(s);
+                    ok(TrioZones.occupant(zone, empty,
+                            empty.ring(100, true, 3, "5GA", 2)) == null,
+                            "a refused component has no occupant: " + part + "/" + zone);
+                    continue;
+                }
                 TrioAppearance a = TrioAppearance.of(s);
                 TrioAppearance.Ring r = a.ring(100, true, 3, "5GA", 2);
-                ok(TrioZones.occupant(zone, a, r) == part, "runtime occupant matches requested component");
-                BufferedImage full = draw(s, r);
-                Arrays.fill(r.parts, 0); // Same battery gap; isolate component ink only.
-                BufferedImage ring = draw(s, r);
+                if (zone == TrioZones.Zone.LEFT) {
+                    ok(TrioZones.occupant(zone, a, r) == null, "capsule-only cell has no ring occupant");
+                } else {
+                    ok(TrioZones.occupant(zone, a, r) == part, "runtime occupant matches requested component");
+                }
+                BufferedImage full = draw(s, r, 100, false);
+                BufferedImage ring = draw(s, r, 100, true);
                 int ink = 0, outside = 0, overlap = 0;
                 float top = zone == TrioZones.Zone.TOP ? 0
                         : zone == TrioZones.Zone.CENTRE ? TrioGeometry.ZONE_CUT_TOP
@@ -334,6 +750,10 @@ public final class RingSlotsTest {
                     if ((ring.getRGB(x, y) >>> 24) != 0) overlap++;
                 }
                 String label = part + "/" + zone + "/stroke=" + stroke + "/size=" + size;
+                if (zone == TrioZones.Zone.LEFT) {
+                    ok(ink == 0, "capsule-only cell never paints in the ring: " + label);
+                    continue;
+                }
                 ok(ink > 0, "component paints ink: " + label);
                 ok(outside == 0, "ink stays in its tappable third: " + label + " outside=" + outside);
                 ok(overlap == 0, "component clears battery arc: " + label + " overlap=" + overlap);

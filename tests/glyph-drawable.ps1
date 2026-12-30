@@ -231,11 +231,16 @@ final class TrioHooks {
     private TrioHooks() { }
 
     static void log(int priority, String msg) { LOGGED.add(priority + ":" + msg); }
-    static boolean island;
+    static boolean island, header;
+    static boolean nativeHeader(Object host){return header;}
+    static View batteryContainerOf(View host){return host;}
+    static View meterIn(View host,View parent){return host;}
+    static void reapplyStyle(View host){}
     static boolean islandHideBattery(){return island;}
     static TrioState stateFor(View host){return null;}
     static TrioState registerHost(View host){return new TrioState();}
     static void recolourOutRing(TrioState s,int ink){}
+    static void refreshOwnership(){}
     static Object draw(View host, Canvas canvas) throws Throwable {
         return new XposedInterface.Hooker() {
             $drawHook
@@ -525,6 +530,10 @@ public class GlyphTest {
         eq("first island frame contains no stale glyph",TrioRenderer.calls,0);
         TrioHooks.island=false;TrioRenderer.reset();TrioHooks.draw(live,new Canvas());
         eq("leaving island resumes painting immediately",TrioRenderer.calls,1);
+        TrioHooks.header=true;TrioRenderer.reset();TrioHooks.draw(live,new Canvas());
+        eq("native control center uses no glyph",TrioRenderer.calls,0);
+        TrioHooks.header=false;TrioRenderer.reset();TrioHooks.draw(live,new Canvas());
+        eq("control center hands the glyph back",TrioRenderer.calls,1);
 
         System.out.println("PASS: " + checks + " cases over the glyph slot (" + shape + ")");
     }
@@ -574,7 +583,7 @@ foreach($shape in $shapes){
     $view = "package android.view;`n`n"
     $view += "import android.graphics.drawable.Drawable;`n"
     $view += "import android.graphics.drawable.MiuiArtDrawable;`n`n"
-    $view += "public class View {`n`n"
+    $view += "public class View {`n    public boolean post(Runnable task){task.run();return true;}`n"
     if($shape.slot){ $view += "    public Drawable mTintBgDrawable;`n`n" }
     $view += "    public boolean mUseLegacyDrawable = " + $(if($shape.legacy){'true'}else{'false'}) + ";`n`n"
     $view += "    public int clearTintCalls;`n`n"

@@ -57,7 +57,7 @@ $zones = [System.IO.File]::ReadAllText($zonesPath)
 # triple rather than deriving a design-space point of its own.
 
 if (![regex]::IsMatch($renderer,
-        'designTransform\(w, h, appearance, transform\)')) {
+        'designTransform\(w, h, appearance, transform, liveHost\)')) {
     throw 'drawInto no longer takes its transform from designTransform'
 }
 if (![regex]::IsMatch($renderer,
@@ -86,8 +86,13 @@ if (![regex]::IsMatch($zones, 'static float\[\] viewTransform\(int width, int he
 $previewPath = Join-Path $trio 'TrioPreviewView.java'
 $preview = [System.IO.File]::ReadAllText($previewPath)
 if (![regex]::IsMatch($preview,
-        'return TrioZones\.viewTransform\(width, height, inset, TrioAppearance\.of\(settings\)\);')) {
+        'TrioZones\.viewTransform\(width, height, previewInset\(inset\),\s*TrioAppearance\.of\(settings\)\);')) {
     throw 'the preview no longer defers to TrioZones.viewTransform, so the two mappings can drift'
+}
+foreach ($axis in 'x','y') {
+    if ([regex]::Matches($preview, "previewOffset\(settings.glyphD$axis,").Count -ne 2) {
+        throw "Preview drawing and hit testing must both include the $axis offset"
+    }
 }
 if ([regex]::IsMatch($preview, 'TrioGeometry\.INK_W \* scale')) {
     throw 'the preview keeps its own copy of the fit again'
@@ -154,6 +159,8 @@ final class DrawingZonesTest {
      * the seams leave - see the RECT_TOP_BOTTOM note in TrioZones.
      */
     private static final int SIZE = 960;
+    // This harness exercises ring and rectangle. LEFT is a capsule-only cell.
+    private static final Zone[] ZONES = { Zone.TOP, Zone.CENTRE, Zone.BOTTOM };
 
     private static final int LEVEL = 79;
 
@@ -454,7 +461,7 @@ final class DrawingZonesTest {
      */
     private static TreeSet<Zone> zonesFor(Scene scene, Part piece) {
         final TreeSet<Zone> allowed = new TreeSet<>();
-        for (Zone zone : Zone.values()) {
+        for (Zone zone : ZONES) {
             final Part named = occupantOf(scene, zone);
             if (named == piece || (named != null && sharesZone(zone, named, piece))) {
                 allowed.add(zone);
@@ -488,7 +495,7 @@ final class DrawingZonesTest {
     private static TreeSet<Zone> lostZonesOutside(int[] before, int[] after,
                                                  TreeSet<Zone> allowed) {
         final TreeSet<Zone> leaked = new TreeSet<>();
-        for (Zone zone : Zone.values()) {
+        for (Zone zone : ZONES) {
             if (before[zone.ordinal()] > after[zone.ordinal()] && !allowed.contains(zone)) {
                 leaked.add(zone);
             }
@@ -593,7 +600,7 @@ final class DrawingZonesTest {
     /** The zones that lost ink between the two frames. */
     private static TreeSet<Zone> lostZones(int[] before, int[] after) {
         final TreeSet<Zone> lost = new TreeSet<>();
-        for (Zone zone : Zone.values()) {
+        for (Zone zone : ZONES) {
             if (before[zone.ordinal()] > after[zone.ordinal()]) {
                 lost.add(zone);
             }
@@ -649,7 +656,7 @@ final class DrawingZonesTest {
     private static void roundTrip(boolean rect) {
         final Scene scene = cfg(rect, s -> { });
         final float[] t = transform(scene.settings);
-        for (Zone zone : Zone.values()) {
+        for (Zone zone : ZONES) {
             final float[] box = TrioZones.boxes(zone, rect)[0];
             final float cx = (box[0] + box[2]) * 0.5f;
             final float cy = (box[1] + box[3]) * 0.5f;
@@ -753,7 +760,7 @@ final class DrawingZonesTest {
 
                 // And the round trip still holds through the inset transform.
                 final float[] v = new float[2];
-                for (Zone zone : Zone.values()) {
+                for (Zone zone : ZONES) {
                     final float[] box = TrioZones.boxes(zone, rect)[0];
                     final float cx = (box[0] + box[2]) * 0.5f;
                     final float cy = (box[1] + box[3]) * 0.5f;
@@ -912,13 +919,20 @@ final class DrawingZonesTest {
             s.showWifi = false;
             if (!rect) s.ringZones = Prefs.decodeLayout("3|5|2");
         });
-        movesInk(rect, Part.MOBILE, s -> placeRing(s, rect, Prefs.PART_MOBILE));
-        // The bolt replaces the percentage, so the frame draws that percentage - and in the
-        // ring it also needs a slot of its own, because the slots are the layout.
-        movesInkCharging(rect, Part.BOLT, s -> {
-            s.showValue = true;
-            if (!rect) s.ringZones = Prefs.decodeLayout("4|1|2");
+        movesInk(rect, Part.MOBILE, s -> {
+            if (!rect) {
+                // Stored aggregate rows migrate to SIM 1. Enable it so that
+                // this case isolates the mobile master switch.
+                s.showSim1 = true;
+                s.ringZones = Prefs.decodeLayout("||" + Prefs.PART_MOBILE + "|");
+            }
         });
+        // The charging bolt now follows placement. Removing it must change the
+        // charging frame even with the retired switch left untouched.
+        final Scene bolt = cfg(rect, s -> s.ringZones = Prefs.decodeLayout("4|1||")).charging();
+        final Scene noBolt = bolt.copy();
+        noBolt.settings.ringZones = Prefs.decodeLayout("|1||");
+        ok("placing the bolt changes the charging frame", differs(ink(bolt), ink(noBolt)));
         // The two per-card rows exist only as placed pieces, and only the ring has
         // slots - so their frame is a free ring, and only the ring is asked. In the
         // rectangular arrangement these switches have nothing to act on by design,
@@ -972,7 +986,7 @@ final class DrawingZonesTest {
     private static void assignmentSolverPlacesWhatItOffers() {
         for (boolean rect : new boolean[] { false, true }) {
             final TrioSettings cur = cfg(rect, s -> { }).settings;
-            for (Zone zone : Zone.values()) {
+            for (Zone zone : ZONES) {
                 for (Part want : Part.values()) {
                     final TrioZones.Assignment as = TrioZones.assign(zone, rect, want, cur, 2);
                     if (as == null) {
@@ -990,7 +1004,7 @@ final class DrawingZonesTest {
             // The list the page offers must be exactly the solvable set - a piece
             // offered but unsolvable is a dead menu entry, and a piece solvable but
             // unlisted is a capability with no way to reach it.
-            for (Zone zone : Zone.values()) {
+            for (Zone zone : ZONES) {
                 final java.util.List<Part> offered = TrioZones.choices(zone, rect, cur, 2);
                 for (Part p : Part.values()) {
                     final boolean solvable = TrioZones.assign(zone, rect, p, cur, 2) != null;
@@ -1013,7 +1027,7 @@ final class DrawingZonesTest {
     private static void assignmentSolverMakesTheSmallestEdit() {
         for (boolean rect : new boolean[] { false, true }) {
             final TrioSettings cur = cfg(rect, s -> { }).settings;
-            for (Zone zone : Zone.values()) {
+            for (Zone zone : ZONES) {
                 for (Part want : Part.values()) {
                     final TrioZones.Assignment as = TrioZones.assign(zone, rect, want, cur, 2);
                     if (as == null || as.changes == 0) {
@@ -1060,7 +1074,7 @@ final class DrawingZonesTest {
     private static void assignmentRejectionsAreReal() {
         for (boolean rect : new boolean[] { false, true }) {
             final TrioSettings cur = cfg(rect, s -> { }).settings;
-            for (Zone zone : Zone.values()) {
+            for (Zone zone : ZONES) {
                 for (Part want : Part.values()) {
                     if (TrioZones.assign(zone, rect, want, cur, 2) != null) {
                         continue;
@@ -1103,6 +1117,9 @@ final class DrawingZonesTest {
     private static void assignmentNeedsTheRuntimeState() {
         for (boolean rect : new boolean[] { false, true }) {
             final TrioSettings cur = cfg(rect, s -> { }).settings;
+            // The retired rectangle only reads an existing placement. Its
+            // switch solver cannot create a new slot.
+            if (rect) cur.ringZones = Prefs.decodeLayout("4|||");
 
             // The bolt exists only while charging, so offering it as the notch's content
             // when it cannot appear would be a lie about the frame.
@@ -1131,7 +1148,7 @@ final class DrawingZonesTest {
                     s.mobileTypeMode = Prefs.MOBILE_TYPE_IN_RING;
                 }
             }).settings;
-            for (Zone zone : Zone.values()) {
+            for (Zone zone : ZONES) {
                 final TrioZones.Assignment as = TrioZones.assign(zone, rect, null, cur, 2);
                 ok((rect ? "rect/" : "ring/") + " " + zone + " can be emptied", as != null);
                 for (boolean charging : new boolean[] { false, true }) {
@@ -1207,16 +1224,6 @@ final class DrawingZonesTest {
                 differs(ink(on), ink(off)));
     }
 
-    private static void movesInkCharging(boolean rect, Part piece,
-                                         java.util.function.Consumer<TrioSettings> base) {
-        final Scene on = cfg(rect, base).charging().copy();
-        switchOn(on.settings, piece);
-        final Scene off = on.copy();
-        switchOff(off.settings, piece);
-        ok((rect ? "rect/" : "ring/") + piece + " changes the drawing while charging",
-                differs(ink(on), ink(off)));
-    }
-
     /** Turns one piece's switch on, leaving everything else alone. */
     private static void switchOn(TrioSettings s, Part piece) {
         switch (piece) {
@@ -1246,7 +1253,7 @@ final class DrawingZonesTest {
         for (boolean rect : new boolean[] { false, true }) {
             final Scene scene = cfg(rect, s -> { });
             final TrioAppearance a = TrioAppearance.of(scene.settings);
-            for (Zone zone : Zone.values()) {
+            for (Zone zone : ZONES) {
                 // Whatever the frame, the occupancy answer is about a piece the
                 // renderer knows - never a null enum smuggled in as "something".
                 for (int level : LEVELS) {

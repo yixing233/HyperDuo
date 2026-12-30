@@ -93,14 +93,11 @@ public final class TrioZones {
         /** The 6 o'clock opening, the rectangle's dot columns and bar, or the capsule's bottom opening. */
         BOTTOM,
         /**
-         * The capsule's left-hand interior. Nothing else uses it.
-         *
-         * <p>Last in the enum on purpose: the three bands keep their ordinals, so every
-         * stored layout that predates this cell still decodes to the cells it named. The
-         * capsule reads four cells (top, left, right, bottom); the ring and the rectangle
-         * ignore this one.
+         * The capsule's left cell follows the three original bands for compatibility.
          */
-        LEFT
+        LEFT,
+        /** Appended to preserve stored zone IDs. */
+        MIDDLE
     }
 
     /**
@@ -254,7 +251,8 @@ public final class TrioZones {
                 // Full width: the level dots sit along the arc's own opening,
                 // which is the full width of the glyph at that height.
                 return new float[][] { {
-                        0f, RING_CENTRE_BOTTOM, TrioGeometry.BOX, TrioGeometry.BOX } };
+                        0f, RING_CENTRE_BOTTOM, TrioGeometry.BOX,
+                        Math.max(TrioGeometry.BOX, TrioGeometry.INK_Y + TrioGeometry.INK_H) } };
         }
     }
 
@@ -274,6 +272,10 @@ public final class TrioZones {
      * capsule. The hit region stays as wide as it was; only the drawn guide narrows.
      */
     public static float[][] highlightBoxes(Zone zone, TrioAppearance a) {
+        return highlightBoxes(zone, a, null);
+    }
+
+    static float[][] highlightBoxes(Zone zone, TrioAppearance a, int[] parts) {
         if (a.capsule) {
             // The two INTERIOR cells are already tight - each is the half of the body that
             // holds its piece - so those are reused unchanged. The OPENINGS are not: their
@@ -285,7 +287,7 @@ public final class TrioZones {
             if (zone == Zone.TOP || zone == Zone.BOTTOM) {
                 return new float[][] { openingGuide(zone, a) };
             }
-            return boxes(zone, a);
+            return boxes(zone, a, parts, true);
         }
         if (a.rect) {
             return boxes(zone, true);
@@ -349,25 +351,41 @@ public final class TrioZones {
         return new float[] { left, outer, right, inner };
     }
 
-    /** Layout-aware regions, including the capsule's four cells and its dot bands. */
+    /** Layout-aware regions, including the capsule's optional middle cell. */
     public static float[][] boxes(Zone zone, TrioAppearance a) {
+        return boxes(zone, a, null, false);
+    }
+
+    private static float[][] boxes(Zone zone, TrioAppearance a, int[] parts, boolean highlight) {
         if (!a.capsule) {
+            if (zone == Zone.MIDDLE || zone == Zone.LEFT) return new float[0][];
             return boxes(zone, a.rect);
         }
         final float stroke = a.ringStroke * TrioGeometry.CAP_STROKE_RATIO;
         final float top = TrioGeometry.capInteriorTop(stroke);
         final float bottom = TrioGeometry.capInteriorBottom(stroke);
-        // The seam the two interior cells meet at. With each cell sized by its own reading
-        // and hung off its own edge, the divide is simply the middle of the track: neither
-        // cell's width can move it, which is what keeps one component from squeezing the
-        // other.
-        final float split = TrioGeometry.capTextLeft(stroke)
-                + TrioGeometry.capReadingsWidth(stroke) / 2f;
+        // Use the visible winners for preview taps, including a single centred reading
+        // when another cell has no signal, time or charging indicator to show.
+        final float textLeft = TrioGeometry.capTextLeft(stroke);
+        final float textRight = TrioGeometry.capTextRight(stroke);
+        final float split = (textLeft + textRight) * 0.5f;
+        final boolean middle = (highlight && zone == Zone.MIDDLE)
+                || occupied(a, parts, Zone.MIDDLE);
+        final float half = middle ? (textRight - textLeft) / 6f : 0f;
         // Include the antialiased fringe outside the mathematical stroke bounds;
         // this does not move the seams between the readings and signal rows.
         final float fringe = 1f;
         final float left = TrioGeometry.CAP_INK_X - fringe;
         final float right = TrioGeometry.CAP_INK_X + TrioGeometry.capInkW() + fringe;
+        if ((middle || a.capsuleCentered) && zone != Zone.TOP && zone != Zone.BOTTOM) {
+            boolean l = occupied(a, parts, Zone.LEFT);
+            boolean r = occupied(a, parts, Zone.CENTRE);
+            if ((l ? 1 : 0) + (r ? 1 : 0) + (middle ? 1 : 0) == 1) {
+                Zone only = l ? Zone.LEFT : r ? Zone.CENTRE : Zone.MIDDLE;
+                if (zone == only) return new float[][] { { left, top, right, bottom } };
+                if (!highlight) return new float[0][];
+            }
+        }
         switch (zone) {
             case TOP:
                 // The top opening: where the two dot rows cross the outline at 12 o'clock.
@@ -380,10 +398,13 @@ public final class TrioZones {
                 // a cell of its own now, so a tap there has to resolve to it rather than
                 // falling through to the right half - which is what the preview needs in
                 // order to open the left cell when it is tapped.
-                return new float[][] { { left, top, split, bottom } };
+                return new float[][] { { left, top, split - half, bottom } };
+            case MIDDLE:
+                return middle ? new float[][] { { split - half, top, split + half, bottom } }
+                        : new float[0][];
             case CENTRE:
                 // The interior to the right of the seam.
-                return new float[][] { { split, top, right, bottom } };
+                return new float[][] { { split + half, top, right, bottom } };
             case BOTTOM:
             default:
                 // The bottom opening, mirroring the top one.
@@ -393,15 +414,24 @@ public final class TrioZones {
         }
     }
 
+    private static boolean occupied(TrioAppearance a, int[] parts, Zone zone) {
+        int i = zone.ordinal();
+        return parts == null ? a.ringZones[i].length > 0 : parts[i] != Prefs.PART_NONE;
+    }
+
     /** The same shared inverse transform, with style-aware region boundaries. */
     public static Zone zoneAt(float[] transform, TrioAppearance a, float viewX, float viewY) {
+        return zoneAt(transform, a, null, viewX, viewY);
+    }
+
+    static Zone zoneAt(float[] transform, TrioAppearance a, int[] parts, float viewX, float viewY) {
         if (a == null || transform == null || transform.length < 3 || transform[0] <= 0f) {
             return null;
         }
         final float x = (viewX - transform[1]) / transform[0];
         final float y = (viewY - transform[2]) / transform[0];
         for (Zone zone : Zone.values()) {
-            for (float[] box : boxes(zone, a)) {
+            for (float[] box : boxes(zone, a, parts, false)) {
                 if (inside(box, x, y)) {
                     return zone;
                 }
@@ -687,7 +717,8 @@ public final class TrioZones {
      */
     public static boolean ringAccepts(Zone zone, Part part) {
         return zone == null || part == null
-                || Prefs.zoneAccepts(zone.ordinal(), encodePart(part));
+                || (zone != Zone.MIDDLE && zone != Zone.LEFT
+                    && Prefs.zoneAccepts(zone.ordinal(), encodePart(part)));
     }
 
     /** Whether this arrangement places pieces in bands at all - i.e. not the rectangle. */
@@ -714,6 +745,9 @@ public final class TrioZones {
     public static boolean accepts(Zone zone, Part part, TrioSettings current) {
         if (current == null || part == null) {
             return true;
+        }
+        if (current.trioStyle == Prefs.STYLE_CAPSULE) {
+            return zone == null || Prefs.zoneAccepts(zone.ordinal(), encodePart(part));
         }
         return current.trioStyle != Prefs.STYLE_RING || ringAccepts(zone, part);
     }
@@ -994,9 +1028,12 @@ public final class TrioZones {
      * the switch solver, because it is the one arrangement with no bands to place into.
      */
     public static java.util.List<Part> placementChoices(Zone zone, TrioSettings current, int sims) {
-        return hasSlots(current)
-                ? ringChoices(zone)
-                : choices(zone, current.trioStyle == Prefs.STYLE_RECT, current, sims);
+        if (!hasSlots(current)) return choices(zone, true, current, sims);
+        final java.util.List<Part> out = new java.util.ArrayList<>();
+        for (Part part : placeableParts()) {
+            if (accepts(zone, part, current)) out.add(part);
+        }
+        return out;
     }
 
     /**
@@ -1078,12 +1115,6 @@ public final class TrioZones {
     public static Assignment assign(Zone zone, boolean rect, Part want, TrioSettings current,
                                     int sims) {
         if (current == null) {
-            return null;
-        }
-        // The capsule's clock is fixed in the left column and is not a zone, so the clock is
-        // never something a placement can move - and putting it in a band would hide the real
-        // clock rather than move it.
-        if (current.trioStyle == Prefs.STYLE_CAPSULE && want == Part.CLOCK) {
             return null;
         }
         // A refused placement is unsolvable, so the page reports it as such ("the middle

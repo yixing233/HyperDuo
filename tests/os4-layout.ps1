@@ -18,6 +18,9 @@ $hooks=[IO.File]::ReadAllText((Join-Path $trio 'TrioHooks.java'))
 $methods=@(
     'private static void layoutOutRingStrip(ViewGroup container, View anchor)',
     'private static OutRingLayout.Plan outRingPlan(ViewGroup container, View icons)',
+    'private static float stripInset(ViewGroup row, TrioAppearance a, int[] order, int[] widths,',
+    'private static void correctNativeRow(ViewGroup icons)',
+    'private static final class MeterOffset implements ViewTreeObserver.OnPreDrawListener',
     'private static void requestOutRingReserve(final ViewGroup container)',
     'private static int outRingSlotWidth(View view)',
     'private static int islandBoundaryPx(View iconContainer)',
@@ -34,11 +37,11 @@ $methods=@(
     'private static int[] outRingDropOrder(TrioAppearance a)',
     'private static int outGapFor(int slot, ViewGroup container, int labelInward)'
 ) | ForEach-Object {
-    $m=[regex]::Match($hooks,'(?s)'+[regex]::Escape($_)+' \{.*?\n    \}')
+    $m=[regex]::Match($hooks,'(?s)'+[regex]::Escape($_)+'[^{}]* \{.*?\n    \}')
     if(!$m.Success){throw "Production method missing: $_"}
     $m.Value
 }
-foreach($name in @('OutRingLayout.java','Refl.java')){
+foreach($name in @('OutRingLayout.java','NativeRowGuard.java','Refl.java')){
     Write-Source "io/github/yixing233/hyperduo/$name" ([IO.File]::ReadAllText((Join-Path $trio $name)))
 }
 # The order ids and their codec come from the real Prefs, so the harness cannot disagree
@@ -55,12 +58,27 @@ final class Prefs {
  }
 }
 '@
+Write-Source 'android/view/ViewParent.java' @'
+package android.view;
+public interface ViewParent {}
+'@
 Write-Source 'android/view/View.java' @'
 package android.view;
 public class View {
+ public View getResources(){return this;} public View getDisplayMetrics(){return this;}
+ public float density=2.5f;
  public static final int VISIBLE=0,GONE=8,LAYOUT_DIRECTION_RTL=1;
  public int l,t,r,b,mw,mh,visibility=VISIBLE,dir,pl,pt,pr,pb,paddingWrites;
  public float alpha=1,sx=1,sy=1,px,py,tx;
+ public float ty;
+ public ViewParent parent;
+ public ViewParent getParent(){return parent;}
+ public void setTranslationY(float v){ty=v;}
+ public ViewTreeObserver tree=new ViewTreeObserver();
+ public ViewTreeObserver getViewTreeObserver(){return tree;}
+ public boolean isAttachedToWindow(){return true;}
+ public float getTranslationX(){return tx;} public float getTranslationY(){return ty;}
+ public float getAlpha(){return alpha;}
  public final java.util.Queue<Runnable> posted=new java.util.ArrayDeque<>();
  public boolean post(Runnable runnable){posted.add(runnable);return true;}
  public int getVisibility(){return visibility;}public int getLayoutDirection(){return dir;}
@@ -78,13 +96,29 @@ public class View {
  public float visualRight(){return visualLeft()+getWidth()*sx;}
 }
 '@
+Write-Source 'android/view/ViewTreeObserver.java' @'
+package android.view;
+public class ViewTreeObserver {
+ public interface OnPreDrawListener {boolean onPreDraw();}
+ public OnPreDrawListener listener;
+ public boolean isAlive(){return true;}
+ public void addOnPreDrawListener(OnPreDrawListener l){listener=l;}
+ public void removeOnPreDrawListener(OnPreDrawListener l){if(listener==l)listener=null;}
+}
+'@
 Write-Source 'android/view/ViewGroup.java' @'
 package android.view;
-public class ViewGroup extends View { public View mStatusIcon; }
+public class ViewGroup extends View implements ViewParent {
+ public View mStatusIcon;
+ public View[] children={};
+ public int getChildCount(){return children.length;}
+ public View getChildAt(int index){return children[index];}
+}
 '@
 Write-Source 'io/github/yixing233/hyperduo/TrioHooks.java' @"
 package io.github.yixing233.hyperduo;
 import android.view.*;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.*;
 import java.util.*;
 final class TrioHooks {
@@ -101,13 +135,36 @@ final class TrioHooks {
  static OutTypeLabel findOutTypeLabel(ViewGroup row){return ((Row)row).type;}
  static View hostIn(ViewGroup row){return ((Row)row).meter;}
  static View meterIn(View host,ViewGroup row){return ((Row)row).meter;}
- static int[] outLabelMargins(View row){return new int[]{7,5};}
+ static int leftMargin=7,rightMargin=5;
+ static boolean islandHideBattery(){return false;}
+ static int[] outLabelMargins(View row){return new int[]{leftMargin,rightMargin};}
  static int outSignalMargin(View row){return 3;}
  static int perfWidth(PerfLabel perf,String text){return perf.stable;}
  static void log(int level,String text){}static boolean debugLog(){return false;}
  $($methods -join "`n")
  static void reserve(Row row){reserveOutRingStrip(row);}
  static void layout(Row row){layoutOutRingStrip(row,row.meter);}
+ static void guard(ViewGroup icons){correctNativeRow(icons);}
+ static void testMeter(Row row) {
+  View meter=row.meter;
+  meter.parent=row;
+  TrioConfig.current.glyphDx=-8;
+  meter.tx=1;meter.ty=2;
+  MeterOffset offset=new MeterOffset(meter);
+  offset.apply(-10,8);
+  layout(row);
+  float shifted=row.type.visualLeft();
+  meter.tx=0;layout(row);
+  Os4LayoutTest.near("width change resets native X",row.type.visualLeft(),shifted+9);
+  meter.tree.listener.onPreDraw();
+  Os4LayoutTest.near("first corrected frame restores X",meter.tx,-9);
+  Os4LayoutTest.near("first corrected frame keeps Y",meter.ty,10);
+  Os4LayoutTest.near("label follows corrected meter",row.type.visualLeft(),shifted);
+  offset.release();
+  Os4LayoutTest.near("release restores original X",meter.tx,1);
+  Os4LayoutTest.near("release restores original Y",meter.ty,2);
+  Os4LayoutTest.ok("release unregisters offset observer",meter.tree.listener==null);
+ }
 }
 "@
 # The arrangement the spliced methods read. Set by each case through Row.appearance, so a
@@ -123,6 +180,10 @@ Write-Source 'io/github/yixing233/hyperduo/TrioAppearance.java' @'
 package io.github.yixing233.hyperduo;
 final class TrioAppearance {
  final int[] outOrder;
+ int glyphDx, perfMargin=2;
+ boolean glyph=true,capsule;
+ float zoom=1f;
+ float glyphFit(){return zoom;}
  TrioAppearance(int[] order){ outOrder=order; }
 }
 '@
@@ -134,7 +195,7 @@ public class Os4LayoutTest {
  static void ok(String label,boolean b){if(!b)throw new AssertionError(label);checks++;}
  static void near(String label,float a,float b){ok(label+" got="+a+" want="+b,Math.abs(a-b)<0.002f);}
  public static class Monitor {int width;boolean blocked;public int getIslandWidth(){return width;}public boolean getBlocked(){return blocked;}}
- public static class Icons extends View {public Monitor _islandMonitor=new Monitor();}
+ public static class Icons extends ViewGroup {public Monitor _islandMonitor=new Monitor();}
  static TrioHooks.Row row(){
   TrioConfig.current=new TrioAppearance(Prefs.OUT_DEFAULT_ORDER);
   TrioHooks.Row row=new TrioHooks.Row();row.layout(0,0,230,40);
@@ -155,12 +216,103 @@ public class Os4LayoutTest {
    near("uniform scale",v.sx,v.sy);
   }
   View[] v=views(r);
-  for(int i=1;i<v.length;i++){
-   if(r.dir==0)ok("no pair overlap",v[i].visualRight()<=v[i-1].visualLeft()+0.002f);
-   else ok("no RTL pair overlap",v[i].visualLeft()>=v[i-1].visualRight()-0.002f);
+  View previous=null;
+  for(View child:v)if(child.alpha>0 && child.visibility==View.VISIBLE){
+   if(previous!=null){
+    if(r.dir==0)ok("no pair overlap",child.visualRight()<=previous.visualLeft()+0.002f);
+    else ok("no RTL pair overlap",child.visualLeft()>=previous.visualRight()-0.002f);
+   }
+   previous=child;
   }
  }
  public static void main(String[] args){
+  TrioHooks.testMeter(row());
+  for(int dir=0;dir<2;dir++){
+   TrioHooks.Row test=row();
+   test.mStatusIcon.dir=test.dir=dir;
+   test.type.visibility=test.signal.visibility=View.GONE;
+   TrioConfig.current.capsule=true;
+   test.mStatusIcon.layout(0,0,279,40);
+   test.meter.layout(283,0,491,40);
+   TrioHooks.reserve(test);TrioHooks.layout(test);
+   float target=test.perf.visualLeft();
+   int pad=dir==0?test.mStatusIcon.pr:test.mStatusIcon.pl;
+   for(int delta:new int[]{80,74,10,-80,0}){
+    test.meter.tx=delta;
+    TrioHooks.reserve(test);TrioHooks.layout(test);
+    near("animated resize preserves final readout position",test.perf.visualLeft(),target);
+    near("animated resize keeps native clearance",dir==0?test.mStatusIcon.pr:test.mStatusIcon.pl,pad);
+   }
+  }
+  for(int dir=0;dir<2;dir++){
+   TrioHooks.Row test=row();Icons nativeRow=(Icons)test.mStatusIcon;
+   nativeRow.dir=test.dir=dir;
+   View speed=new View(),dnd=new View();
+   nativeRow.children=new View[]{speed,dnd};
+   dnd.layout(dir==0?175:0,0,dir==0?200:25,20);
+   speed.layout(dir==0?80:70,0,dir==0?130:120,20);speed.alpha=0.65f;
+   TrioHooks.reserve(test);
+   int pad=dir==0?nativeRow.pr:nativeRow.pl;
+   for(int i=0;i<4;i++){
+    TrioHooks.guard(nativeRow);
+    near("ignored padding corrected exactly once",nativeRow.tx,dir==0?-pad:pad);
+    near("overflow fades without relayout",speed.alpha,0);
+    near("visible neighbour retained",dnd.alpha,1);
+   }
+   // Firmware updates its own child positions. The fallback must give them back.
+   dnd.tx=speed.tx=dir==0?-pad:pad;
+   speed.layout(dir==0?130:30,0,dir==0?170:70,20);
+   ok("animated correction follows draw without another layout",nativeRow.tree.listener.onPreDraw());
+   ok("settled row has no ongoing callbacks",nativeRow.tree.listener==null);
+   near("native padding honoured",nativeRow.tx,0);
+   near("original alpha restored",speed.alpha,0.65f);
+   nativeRow._islandMonitor.width=40;
+   TrioHooks.guard(nativeRow);
+   near("an icon crossing the island clears without repositioning its neighbour",speed.alpha,0);
+   near("native translation stays intact",nativeRow.tx,0);
+   nativeRow._islandMonitor.width=0;TrioHooks.guard(nativeRow);
+   near("island release restores the speed label",speed.alpha,0.65f);
+   dnd.tx=speed.tx=0;TrioHooks.guard(nativeRow);
+   for(View view:views(test))view.visibility=View.GONE;
+   TrioHooks.reserve(test);near("last slot returns native translation",nativeRow.tx,0);
+   ok("no correction retained after release",nativeRow.tree.listener==null);
+  }
+  {
+   TrioHooks.Row test=row();test.signal.visibility=test.type.visibility=View.GONE;
+   test.meter.layout(200,0,256,40);
+   TrioConfig.current.perfMargin=0;
+   TrioHooks.reserve(test);TrioHooks.layout(test);
+   near("gap starts at painted edge",test.perf.visualRight(),204);
+   TrioConfig.current.perfMargin=8;
+   TrioHooks.reserve(test);TrioHooks.layout(test);
+   near("readout gap is in dp",test.perf.visualRight(),184);
+   TrioConfig.current.glyphDx=-7;TrioConfig.current.zoom=1.125f;
+   test.meter.layout(200,0,256,45);
+   test.meter.tx=-8.75f;test.meter.ty=6.25f;
+   TrioHooks.reserve(test);TrioHooks.layout(test);
+   near("offset and growth move reading",test.perf.visualRight(),172.75f);
+   near("offset moves reading vertically",test.perf.t,19);
+   near("reserve rounds outward",test.mStatusIcon.pr,68);
+  }
+  for(int dir=0;dir<2;dir++)for(int[] order:new int[][]{{3,2,1},{1,3,2},{1,2,3}}){
+   TrioHooks.Row test=row();test.dir=test.mStatusIcon.dir=dir;
+   TrioConfig.current=new TrioAppearance(order);
+   TrioHooks.reserve(test);TrioHooks.layout(test);
+   float x0=test.type.visualLeft(),perf0=test.perf.visualLeft();
+   int pad=dir==0?test.mStatusIcon.pr:test.mStatusIcon.pl;
+   for(int side=0;side<2;side++){
+    TrioHooks.leftMargin=7+(side==0?12:0);TrioHooks.rightMargin=5+(side==1?12:0);
+    TrioHooks.reserve(test);TrioHooks.layout(test);
+    int delta=dir==0?-12:12;
+    near("only the inward margin moves the label",test.type.visualLeft(),x0+(side==dir?0:delta));
+    near("one margin reserved once",dir==0?test.mStatusIcon.pr:test.mStatusIcon.pl,pad+12);
+    near("readout moves only outside the type",test.perf.visualLeft(),perf0+(order[2]==3?0:delta));
+   }
+   test.type.visibility=View.GONE;TrioHooks.reserve(test);TrioHooks.layout(test);
+   float hidden=test.perf.visualLeft();
+   TrioHooks.leftMargin=7;TrioHooks.rightMargin=5;TrioHooks.reserve(test);TrioHooks.layout(test);
+   near("hidden label has no influence on readout",test.perf.visualLeft(),hidden);
+  }
   TrioHooks.Row r=row();Icons icons=(Icons)r.mStatusIcon;
   near("signal",r.signal.visualLeft(),173);near("perf in stable slot",r.perf.visualRight(),168);
   near("type",r.type.visualLeft(),93);near("reserve uses same slots",icons.pr,114);
@@ -169,18 +321,32 @@ public class Os4LayoutTest {
   icons._islandMonitor.width=60;TrioHooks.layout(r);
   near("island boundary is not a translation",r.type.visualLeft(),x);
   icons._islandMonitor.width=100;TrioHooks.layout(r);bounded(r,100);
-  ok("overflow scales whole strip",r.signal.sx<1 && r.signal.sx==r.perf.sx);
+  ok("width pressure drops the lowest priority item",r.type.alpha==0 && r.signal.alpha==1 && r.perf.alpha==1);
+  near("survivors fit at their original size",r.signal.sx,1);
+  TrioHooks.reserve(r);near("reservation excludes dropped type and its margins",icons.pr,72);
   icons._islandMonitor.width=250;TrioHooks.layout(r);
   for(View v:views(r))ok("fully covered strip hides without changing visibility",v.alpha==0 && v.visibility==View.VISIBLE);
   icons._islandMonitor.blocked=true;TrioHooks.layout(r);
   for(View v:views(r))ok("blocked monitor restores strip",v.alpha==1 && v.sx==1);
   icons._islandMonitor.blocked=false;icons._islandMonitor.width=0;TrioHooks.layout(r);
+  TrioHooks.reserve(r);
   int writes=icons.paddingWrites;TrioHooks.reserve(r);
   near("repeated reservation does not accumulate",icons.pr,114);ok("stable reserve does not request layout",icons.paddingWrites==writes);
   for(View v:views(r))v.visibility=View.GONE;TrioHooks.reserve(r);
   near("last member removal restores padding",icons.pr,4);
   r=row();icons=(Icons)r.mStatusIcon;icons.layout(0,0,70,40);TrioHooks.layout(r);bounded(r,2);
   ok("former clamp overlap case shrinks",r.signal.sx<1);
+  for(int dp=8;dp<=26;dp++){
+   r=row();r.type.mh=3*dp;r.type.mw=4*dp;
+   TrioHooks.reserve(r);TrioHooks.layout(r);
+   ok("#65: 5G remains visible at "+dp+"dp",r.type.alpha==1 && r.type.sy>0 && r.type.sy*r.type.mh<=40.001f);
+   ok("height pressure keeps both neighbours",r.signal.alpha==1 && r.perf.alpha==1);
+   bounded(r,2);
+   r.signal.visibility=r.perf.visibility=View.GONE;
+   TrioHooks.reserve(r);TrioHooks.layout(r);
+   ok("a lone 5G label cannot drop itself",r.type.alpha==1 && r.type.sx>0);
+   near("height fit uses the available row",r.type.sy,Math.min(1f,40f/r.type.mh));
+  }
   r=row();r.mStatusIcon=null;TrioHooks.layout(r);for(View v:views(r))ok("no row means no unreserved painting",v.alpha==0);
   r=row();icons=(Icons)r.mStatusIcon;
   r.signal.mh=100;TrioHooks.layout(r);bounded(r,2);near("height fits whole strip",r.signal.sy,0.4f);

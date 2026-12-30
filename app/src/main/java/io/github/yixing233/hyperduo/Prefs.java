@@ -63,26 +63,12 @@ public final class Prefs {
 
     // ------------------------------------------------------------------ keys
     public static final String KEY_ENABLED = "enabled";
-    /**
-     * Overall size of the trio glyph, as a percentage of the size the host box
-     * already implies.
-     *
-     * <p><em>Shrink-only</em> - the range stops at 100 - because the bar's own
-     * box is the limit: MIUI measures the battery icon at
-     * {@code battery_meter_width} x {@code status_bar_icon_height} (28dp by 20dp
-     * on the test device) and the glyph is fitted inside it. Asking for more than
-     * the box holds cannot make the box grow, so the only honest thing a
-     * percentage above 100 could do is draw past the view's bounds, and whether
-     * that is clipped is MIUI's decision rather than this module's.
-     *
-     * <p>A percentage rather than a dp: the drawing already scales to whatever
-     * box it is handed, so the setting that means anything is "how much of that
-     * fit to use". A dp size would have to be converted back into a share of a
-     * box the module does not own.
-     *
-     * <p>A brand-new key with a brand-new name.
-     */
+    /** Legacy whole percent. The new slider stores half-percent steps. */
     public static final String KEY_GLYPH_SCALE = "glyph_scale_pct";
+    public static final String KEY_GLYPH_HALF_PCT = "glyph_scale_half_pct";
+    public static final String KEY_GLYPH_DX = "glyph_dx_half_dp";
+    public static final String KEY_GLYPH_DY = "glyph_dy_half_dp";
+    public static final String KEY_PERF_MARGIN = "perf_margin_dp";
     public static final String KEY_SHOW_WIFI = "show_wifi";
     public static final String KEY_SHOW_MOBILE = "show_mobile";
     public static final String KEY_SHOW_VALUE = "show_value";
@@ -190,7 +176,17 @@ public final class Prefs {
         return new java.util.HashSet<>(java.util.Arrays.asList(
                 KEY_SHOW_WIFI, KEY_SHOW_MOBILE, KEY_SHOW_VALUE, KEY_SHOW_BOLT,
                 KEY_SHOW_SIM_1, KEY_SHOW_SIM_2, KEY_MOBILE_TYPE_MODE, KEY_RING_LAYOUT,
-                KEY_SIGNAL_MODE, KEY_STACKED_SIGNAL, KEY_DUAL_SIM, KEY_VALUE_CENTRED));
+                KEY_SIGNAL_MODE, KEY_STACKED_SIGNAL, KEY_DUAL_SIM, KEY_VALUE_CENTRED,
+                // The size family joins the split: the ring and the capsule are
+                // different canvases (a third of a circle vs. a two-slot strip),
+                // so each tunes its own type scale, stroke and figure sizes.
+                // See TrioSettings.readStyledInt's fallback: an upgrading install
+                // inherits the look it had for the arrangement it has not tuned yet.
+                KEY_RING_STROKE, KEY_ARC_STROKE,
+                KEY_VALUE_SIZE, KEY_VALUE_END_SIZE, KEY_VALUE_WEIGHT,
+                KEY_CLOCK_SIZE, KEY_CLOCK_WEIGHT,
+                KEY_TYPE_SIZE, KEY_TYPE_WEIGHT, KEY_TYPE_SUFFIX_SCALE,
+                KEY_BOLT_SCALE, KEY_WIFI_SCALE, KEY_DOT_SCALE));
     }
 
     /**
@@ -231,19 +227,10 @@ public final class Prefs {
     public static final String KEY_RING_SLOTS = "ring_slots";
 
     /**
-     * A fresh install starts EMPTY: every zone with nothing placed.
-     *
-     * <p>The user builds the glyph themselves. This is deliberately not "the shipped
-     * look" - with priority lists there is no single arrangement to ship, and an empty
-     * ring is an honest starting point that says "add something" instead of guessing.
-     *
-     * <p>Two sections, not {@link #ZONE_COUNT}: {@link #decodeLayout} reads a short
-     * layout's missing sections as empty, so one string serves every arrangement -
-     * the ring's three bands, and the capsule's four cells (top, left, right, bottom).
-     * A layout written before the fourth cell existed therefore still decodes to the
-     * cells it named, with the left column left empty.
+     * Keep the legacy four-section spelling for empty layouts. The middle
+     * section is appended only when it has a placement.
      */
-    public static final String EMPTY_LAYOUT = "||";
+    public static final String EMPTY_LAYOUT = "|||";
 
     /**
      * Part ids. {@link #PART_NONE} never appears in a stored layout - an empty zone is an
@@ -279,7 +266,8 @@ public final class Prefs {
      *
      * <p>Append-only: reordering would reinterpret every stored layout.
      */
-    public static final int ZONE_COUNT = 4;
+    public static final int ZONE_COUNT = 5;
+    public static final int ZONE_MIDDLE = 4;
 
 
     /** The middle band, in the order {@link #ZONE_COUNT} stores them. */
@@ -317,7 +305,7 @@ public final class Prefs {
      * @param id a {@code PART_*} id; {@link #PART_NONE} (a cleared band) is always allowed
      */
     public static boolean zoneAccepts(int zone, int id) {
-        return !(zone == ZONE_CENTRE && isSignalRow(id));
+        return !(isSignalRow(id) && (zone == ZONE_CENTRE || zone >= 3));
     }
 
     /**
@@ -480,7 +468,10 @@ public final class Prefs {
     /** The inverse of {@link #decodeLayout}, with the same tolerance for gaps. */
     public static String encodeLayout(int[][] zones) {
         final StringBuilder sb = new StringBuilder();
-        for (int z = 0; z < ZONE_COUNT; z++) {
+        // Keep four-section layouts byte-compatible until the middle is used.
+        final boolean middle = zones != null && zones.length > ZONE_MIDDLE
+                && zones[ZONE_MIDDLE] != null && zones[ZONE_MIDDLE].length > 0;
+        for (int z = 0; z < (middle ? ZONE_COUNT : ZONE_MIDDLE); z++) {
             if (z > 0) {
                 sb.append('|');
             }
@@ -822,6 +813,12 @@ public final class Prefs {
     public static final String KEY_RING_STROKE = "ring_stroke";
     public static final String KEY_ARC_STROKE = "arc_stroke";
     public static final String KEY_VALUE_SIZE = "value_size";
+    /**
+     * The percentage's size when it is placed in a ring OPENING (top or bottom
+     * band). A key of its own because the two placements have different
+     * honest ceilings - see {@link #MAX_RING_VALUE_END_SIZE}.
+     */
+    public static final String KEY_VALUE_END_SIZE = "value_end_size";
     public static final String KEY_VALUE_WEIGHT = "value_weight";
     /**
      * Font size of the time, in the capsule's left-hand slot.
@@ -1144,6 +1141,23 @@ public final class Prefs {
      */
     public static final String KEY_CHARGING_SHOWS_VALUE = "charging_shows_value";
     public static final boolean DEF_CHARGING_SHOWS_VALUE = false;
+    /** Prefer a configured centre percentage at or below KEY_LOW_THRESHOLD. */
+    public static final String KEY_LOW_SHOWS_VALUE = "low_shows_value";
+    public static final boolean DEF_LOW_SHOWS_VALUE = false;
+    public static final String KEY_SHADE_NATIVE = "shade_native";
+    public static final boolean DEF_SHADE_NATIVE = false;
+    public static final String KEY_SHADE_DETAILS = "shade_details";
+    public static final boolean DEF_SHADE_DETAILS = false;
+    public static final String KEY_SHADE_POWER = "shade_power";
+    public static final boolean DEF_SHADE_POWER = false;
+    public static final String KEY_SHADE_TEMP = "shade_temp";
+    public static final boolean DEF_SHADE_TEMP = false;
+    public static final String KEY_CAPSULE_CENTERED = "capsule_centered";
+    public static final boolean DEF_CAPSULE_CENTERED = false;
+    public static final String KEY_TYPE_ON_SIGNAL = "type_on_signal";
+    public static final boolean DEF_TYPE_ON_SIGNAL = false;
+    public static final String KEY_INLINE_BOLT = "inline_bolt";
+    public static final boolean DEF_INLINE_BOLT = false;
     public static final boolean DEF_TYPE_HIDE_ON_WIFI = false;
     /**
      * Size of the ring's level-dot rows, as a percentage of the bead the stroke implies.
@@ -1471,6 +1485,8 @@ public final class Prefs {
     public static final int DEF_RING_STROKE = 14;
     public static final int DEF_ARC_STROKE = 8;
     public static final int DEF_VALUE_SIZE = 36;
+    /** The opening placement's default: the same look as the centre's default. */
+    public static final int DEF_VALUE_END_SIZE = DEF_VALUE_SIZE;
     /**
      * 700 is {@code Typeface.BOLD}, the weight the reference glyph uses. The
      * whole 100..900 range is exposed so thin skinning and heavy digits are both
@@ -1581,49 +1597,33 @@ public final class Prefs {
      * silently does nothing.
      */
     public static final int MAX_VALUE_SIZE = 44;
-    /**
-     * The percentage ceiling in the CAPSULE, where the slot is measured per frame.
-     *
-     * <p>Higher than {@link #MAX_VALUE_SIZE} because the capsule is the one arrangement that
-     * divides its interior by what the two cells actually draw (see
-     * {@code TrioGeometry.capReadingSlotWidth}). Once the width follows the strings, the
-     * capsule can honestly hold more than the old fixed-slot figure: measured at the shipped
-     * stroke, a "5GA | 64" pair can be set to em 31.6, which is setting 50 - so a ceiling of
-     * 44 left about a seventh of the available size unused and the slider felt dead near the
-     * top. 56 is past the point the fit binds at every stroke in the range, so the reading
-     * is never asked for a size it cannot draw; the slot fit clamps on its own from there.
-     */
-    public static final int MAX_CAPSULE_VALUE_SIZE = 50;
-    /**
-     * The percentage's ceiling when it is <em>placed in a ring slot</em>.
-     *
-     * <p>56: at the ring's interior the height cap is about 90pt and the width cap about 74,
-     * so 56 is comfortably reachable, and 44 - the old ceiling - filled only about a third
-     * of the inner diameter, which read as slightly small beside the reference. Past about
-     * 60 the digits look as if they touch the arc even though they measure inside it.
-     *
-     * <p>Not a stored setting of its own: the slider's range stays
-     * {@code MIN_VALUE_SIZE..MAX_VALUE_SIZE} in the arrangements with a fixed slot, and the
-     * ring's own slot fit is what lets a value up to this be drawn.
-     */
-    public static final int MAX_RING_VALUE_SIZE = 56;
+    /** Body readings share the available width when their combined ink would overlap. */
+    public static final int MAX_CAPSULE_VALUE_SIZE = 80;
+    /** Single digits can use the full interior. Wider values fit the inner arc. */
+    public static final int MAX_RING_VALUE_SIZE = 80;
 
-    /**
-     * The percentage ceiling for {@code trioStyle}.
-     *
-     * <p>One place for the rule, so the stored read, the broadcast read and the slider's
-     * range cannot disagree about how large a reading may be: the ring's slots size a piece
-     * by the third it sits in and accept {@link #MAX_RING_VALUE_SIZE}; the capsule and the
-     * rectangle have fixed slots and stop at {@link #MAX_VALUE_SIZE}.
-     */
+    /** The openings have about 31 design units of ink height at the default font. */
+    public static final int MAX_RING_VALUE_END_SIZE = 42;
+
     /** The clock's ceiling for the arrangement in force. */
     public static int maxClockSize(int trioStyle) {
+        if (trioStyle == STYLE_RING) return MAX_RING_CLOCK_SIZE;
         return trioStyle == STYLE_CAPSULE ? MAX_CAPSULE_CLOCK_SIZE : MAX_CLOCK_SIZE;
     }
 
     /** The network type's ceiling for the arrangement in force. */
     public static int maxTypeSize(int trioStyle) {
+        if (trioStyle == STYLE_RING) return MAX_RING_TYPE_SIZE;
         return trioStyle == STYLE_CAPSULE ? MAX_CAPSULE_TYPE_SIZE : MAX_TYPE_SIZE;
+    }
+
+    /**
+     * The opening placement's ceiling for {@code trioStyle}. Only the ring has
+     * openings; the other arrangements clamp to the shared ceiling so a stored
+     * value can never run away from what they can draw.
+     */
+    public static int maxValueEndSize(int trioStyle) {
+        return trioStyle == STYLE_RING ? MAX_RING_VALUE_END_SIZE : MAX_VALUE_SIZE;
     }
 
     public static int maxValueSize(int trioStyle) {
@@ -1640,22 +1640,15 @@ public final class Prefs {
     /** The time's own size span. Wider at the top than the value's: "19:41" is the longer string and the left slot is the one with room to spare. */
     public static final int MIN_CLOCK_SIZE = 16;
     public static final int MAX_CLOCK_SIZE = 44;
-    /**
-     * The time's ceiling in the CAPSULE; see {@link #MAX_CAPSULE_VALUE_SIZE}.
-     *
-     * <p>Same reason as the percentage: the capsule divides its interior by what the two cells
-     * draw, so both can be set past the fixed-slot figure. A clock is the widest reading the
-     * capsule carries (2.52 units per em against the number's 1.68), so it gains the least -
-     * but with the arcs or the bolt beside it there is no second string competing for the
-     * width at all, and the full interior is its own.
-     */
-    public static final int MAX_CAPSULE_CLOCK_SIZE = 50;
+    public static final int MAX_RING_CLOCK_SIZE = 64;
+    public static final int MAX_CAPSULE_CLOCK_SIZE = MAX_CAPSULE_VALUE_SIZE;
     public static final int MIN_CLOCK_WEIGHT = 100;
     public static final int MAX_CLOCK_WEIGHT = 900;
     public static final int MIN_TYPE_SIZE = 16;
     public static final int MAX_TYPE_SIZE = 44;
     /** The network type's ceiling in the CAPSULE; see {@link #MAX_CAPSULE_VALUE_SIZE}. */
-    public static final int MAX_CAPSULE_TYPE_SIZE = 50;
+    public static final int MAX_CAPSULE_TYPE_SIZE = MAX_CAPSULE_VALUE_SIZE;
+    public static final int MAX_RING_TYPE_SIZE = 64;
     public static final int MIN_OUT_TYPE_SIZE = 16;
     /**
      * Higher than {@link #MAX_TYPE_SIZE} on purpose: the out-of-ring label sits
@@ -1745,15 +1738,11 @@ public final class Prefs {
     public static final int MAX_TYPE_WEIGHT = 900;
     public static final int MIN_TRACK_ALPHA = 0;
     public static final int MAX_TRACK_ALPHA = 255;
-    /**
-     * The glyph-size span, in percent of the fit the host box implies.
-     *
-     * <p>60..100: the ceiling is the box - see {@link #KEY_GLYPH_SCALE} for why
-     * growing past it was refused - and 60 is as small as the glyph goes while
-     * the level dots and the ring stroke are still separable at status-bar size.
-     */
+    public static final int DEF_PERF_MARGIN = 2;
+    public static final int MAX_PERF_MARGIN = 16;
+    public static final int MAX_GLYPH_OFFSET = 12; // ±6dp, in half-dp steps
     public static final int MIN_GLYPH_SCALE = 60;
-    public static final int MAX_GLYPH_SCALE = 100;
+    public static final int MAX_GLYPH_SCALE = 125;
     /**
      * The performance-readout size span, in percent of the size the adaptive fit
      * settles on.

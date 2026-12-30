@@ -71,7 +71,7 @@ public class BatteryTest {
  }
  static class TrioHooks { static int invalidations; static void invalidateHosts(){ invalidations++; } }
  static class TrioAppearance {
-  boolean perfPower; boolean perfTemp;
+  boolean perfPower; boolean perfTemp; boolean perfTempChargingOnly;
   boolean perfAnywhere(){ return perfPower || perfTemp; }
  }
  static final char PERF_BREAK = '$perfBreak';
@@ -184,6 +184,9 @@ public class BatteryTest {
   eq("temperature moving repaints", TrioHooks.invalidations, 4);
   publish(false, 6.2f, 32);
   eq("detaching repaints", TrioHooks.invalidations, 5);
+  TrioAppearance chargingOnly = cfg(false, true);
+  chargingOnly.perfTempChargingOnly = true;
+  eq("charging-only temperature hidden on detach", perfText(chargingOnly), "");
   // The NaN trap: NaN != NaN is true, so a plain comparison would call every
   // frame a change and repaint the status bar forever on a device that cannot
   // report power.

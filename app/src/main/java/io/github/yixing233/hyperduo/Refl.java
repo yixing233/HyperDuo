@@ -88,18 +88,39 @@ final class Refl {
     }
 
     static int getInt(Field f, Object o, int def) {
-        Object v = get(f, o);
-        return v instanceof Number ? ((Number) v).intValue() : def;
+        if (f == null || o == null) {
+            return def;
+        }
+        try {
+            // Field.getInt() rather than get() + unbox: the primitive overloads
+            // skip the Integer the generic path allocates for every read, and
+            // TrioState.refresh() walks ten of these fields per glyph per frame.
+            return f.getInt(o);
+        } catch (Throwable t) {
+            return def;
+        }
     }
 
     static float getFloat(Field f, Object o, float def) {
-        Object v = get(f, o);
-        return v instanceof Number ? ((Number) v).floatValue() : def;
+        if (f == null || o == null) {
+            return def;
+        }
+        try {
+            return f.getFloat(o);
+        } catch (Throwable t) {
+            return def;
+        }
     }
 
     static boolean getBool(Field f, Object o, boolean def) {
-        Object v = get(f, o);
-        return v instanceof Boolean ? (Boolean) v : def;
+        if (f == null || o == null) {
+            return def;
+        }
+        try {
+            return f.getBoolean(o);
+        } catch (Throwable t) {
+            return def;
+        }
     }
 
     static void set(Field f, Object o, Object v) {

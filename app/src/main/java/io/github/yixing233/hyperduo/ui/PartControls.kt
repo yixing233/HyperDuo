@@ -25,7 +25,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import io.github.yixing233.hyperduo.Prefs
 import io.github.yixing233.hyperduo.R
@@ -138,10 +139,19 @@ internal class SliderSpec(
     val titleRes: (TrioAppearance) -> Int,
     val summaryRes: (TrioAppearance) -> Int,
     val enabled: (TrioAppearance) -> Boolean,
+    /**
+     * Whether the row exists for this arrangement at all. A greyed row
+     * explains itself with a hint; a row that has no meaning in an
+     * arrangement (the openings' own size outside the ring) is not shown
+     * rather than greyed - there is nothing to explain, it is not there.
+     */
+    val visible: (TrioAppearance) -> Boolean = { true },
     /** The gates whose titles explain a greyed-out row, in reading order. */
     val hints: (TrioAppearance) -> List<Pair<Boolean, Int>> = { emptyList() },
     val step: Int = 1,
     val suffix: String? = null,
+    val halfUnits: Boolean = false,
+    val capsuleOnly: Boolean = false,
     val editorOwner: TrioSettingsPart = TrioSettingsPart.Appearance,
 )
 
@@ -170,7 +180,7 @@ internal fun geometrySliders(): List<SliderSpec> {
             part = TrioZones.Part.CLOCK,
             min = Prefs.MIN_CLOCK_SIZE,
             max = Prefs.MAX_CLOCK_SIZE,
-            maxFor = { if (it.capsule) Prefs.MAX_CAPSULE_CLOCK_SIZE else Prefs.MAX_CLOCK_SIZE },
+            maxFor = { Prefs.maxClockSize(it.style) },
             read = { it.clockSize },
             write = { r, v -> r.setClockSize(v) },
             titleRes = { R.string.clock_size_title },
@@ -194,6 +204,7 @@ internal fun geometrySliders(): List<SliderSpec> {
         SliderSpec(
             group = GeometryGroup.Scale,
             part = null,
+            capsuleOnly = true,
             min = Prefs.MIN_CAPSULE_NUDGE_X,
             max = Prefs.MAX_CAPSULE_NUDGE_X,
             read = { it.capsuleLeftDx },
@@ -205,6 +216,7 @@ internal fun geometrySliders(): List<SliderSpec> {
         SliderSpec(
             group = GeometryGroup.Scale,
             part = null,
+            capsuleOnly = true,
             min = Prefs.MIN_CAPSULE_NUDGE,
             max = Prefs.MAX_CAPSULE_NUDGE,
             read = { it.capsuleLeftDy },
@@ -217,6 +229,7 @@ internal fun geometrySliders(): List<SliderSpec> {
             group = GeometryGroup.Scale,
             part = null,
             // Mirrored span: the right cell leans right, so its travel is to the LEFT.
+            capsuleOnly = true,
             min = Prefs.MIN_CAPSULE_NUDGE_X_RIGHT,
             max = Prefs.MAX_CAPSULE_NUDGE_X_RIGHT,
             read = { it.capsuleRightDx },
@@ -228,6 +241,7 @@ internal fun geometrySliders(): List<SliderSpec> {
         SliderSpec(
             group = GeometryGroup.Scale,
             part = null,
+            capsuleOnly = true,
             min = Prefs.MIN_CAPSULE_NUDGE,
             max = Prefs.MAX_CAPSULE_NUDGE,
             read = { it.capsuleRightDy },
@@ -243,6 +257,7 @@ internal fun geometrySliders(): List<SliderSpec> {
         SliderSpec(
             group = GeometryGroup.Scale,
             part = null,
+            capsuleOnly = true,
             min = Prefs.MIN_CAPSULE_LENGTH,
             max = Prefs.MAX_CAPSULE_LENGTH,
             read = { it.capsuleLength },
@@ -254,17 +269,51 @@ internal fun geometrySliders(): List<SliderSpec> {
         SliderSpec(
             group = GeometryGroup.Scale,
             part = null,
-            min = Prefs.MIN_GLYPH_SCALE,
-            max = Prefs.MAX_GLYPH_SCALE,
-            read = { it.glyphScale },
-            write = { r, v -> r.setGlyphScale(v) },
+            min = 2 * Prefs.MIN_GLYPH_SCALE,
+            max = 2 * Prefs.MAX_GLYPH_SCALE,
+            read = { (it.glyphScale * 2).toInt() },
+            write = { r, v -> r.setGlyphHalfPct(v) },
             titleRes = { R.string.glyph_scale_title },
             summaryRes = { R.string.glyph_scale_summary },
-            // Gated on the master switch and nothing else: it sizes the glyph
-            // itself, so with the glyph off there is nothing for it to act on. No
-            // row is gated by it, so it can never be the reason another is shut.
             enabled = { it.glyph },
-            suffix = "%",
+            suffix = "%", halfUnits = true,
+        ),
+        SliderSpec(
+            group = GeometryGroup.Scale,
+            part = null,
+            min = -Prefs.MAX_GLYPH_OFFSET,
+            max = Prefs.MAX_GLYPH_OFFSET,
+            read = { it.glyphDx },
+            write = { r, v -> r.setGlyphDx(v) },
+            titleRes = { R.string.glyph_dx_title },
+            summaryRes = { R.string.glyph_dx_summary },
+            enabled = { it.glyph },
+            suffix = "dp", halfUnits = true,
+        ),
+        SliderSpec(
+            group = GeometryGroup.Scale,
+            part = null,
+            min = -Prefs.MAX_GLYPH_OFFSET,
+            max = Prefs.MAX_GLYPH_OFFSET,
+            read = { it.glyphDy },
+            write = { r, v -> r.setGlyphDy(v) },
+            titleRes = { R.string.glyph_dy_title },
+            summaryRes = { R.string.glyph_dy_summary },
+            enabled = { it.glyph },
+            suffix = "dp", halfUnits = true,
+        ),
+        SliderSpec(
+            group = GeometryGroup.Scale,
+            part = null,
+            min = 0,
+            max = Prefs.MAX_PERF_MARGIN,
+            read = { it.perfMargin },
+            editorOwner = TrioSettingsPart.Readouts,
+            write = { r, v -> r.setPerfMargin(v) },
+            titleRes = { R.string.perf_margin_title },
+            summaryRes = { R.string.perf_margin_summary },
+            enabled = { it.glyph && it.perfAnywhere() },
+            suffix = "dp",
         ),
         SliderSpec(
             group = GeometryGroup.Scale,
@@ -370,6 +419,20 @@ internal fun geometrySliders(): List<SliderSpec> {
         SliderSpec(
             group = GeometryGroup.Text,
             part = value,
+            min = Prefs.MIN_VALUE_SIZE,
+            max = Prefs.MAX_RING_VALUE_END_SIZE,
+            // Only the ring has separate top and bottom openings.
+            maxFor = { if (it.ring) Prefs.MAX_RING_VALUE_END_SIZE else Prefs.MAX_VALUE_SIZE },
+            read = { it.valueEndSize },
+            write = { r, v -> r.setValueEndSize(v) },
+            titleRes = { R.string.value_end_size_title },
+            summaryRes = { R.string.value_end_size_summary },
+            enabled = { it.glyph },
+            visible = { it.ring },
+        ),
+        SliderSpec(
+            group = GeometryGroup.Text,
+            part = value,
             min = Prefs.MIN_VALUE_WEIGHT,
             max = Prefs.MAX_VALUE_WEIGHT,
             step = WEIGHT_STEP,
@@ -438,7 +501,7 @@ internal fun geometrySliders(): List<SliderSpec> {
             part = type,
             min = Prefs.MIN_TYPE_SIZE,
             max = Prefs.MAX_TYPE_SIZE,
-            maxFor = { if (it.capsule) Prefs.MAX_CAPSULE_TYPE_SIZE else Prefs.MAX_TYPE_SIZE },
+            maxFor = { Prefs.maxTypeSize(it.style) },
             read = { it.typeSize },
             write = { r, v -> r.setTypeSize(v) },
             titleRes = { R.string.type_size_title },
@@ -617,14 +680,23 @@ internal fun CapsuleContainerRows(
     update: ((SettingsRepository) -> Unit) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val appearance = TrioAppearance.of(settings)
     val specs = geometrySliders().filter {
-        it.part == null && it.editorOwner == TrioSettingsPart.Appearance
+        it.capsuleOnly && it.visible(appearance)
     }
     if (specs.isEmpty()) {
         return
     }
     val a = TrioAppearance.of(settings)
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        SwitchPreference(
+            checked = settings.capsuleCentered,
+            title = stringResource(R.string.capsule_centered_title),
+            summary = stringResource(R.string.capsule_centered_summary),
+            insideMargin = SettingsItemMargin,
+            enabled = a.glyph,
+            onCheckedChange = { value -> update { it.setCapsuleCentered(value) } },
+        )
         specs.forEach { spec ->
             val hint = gateHintFor(spec, a)
             if (hint == null) {
@@ -639,12 +711,8 @@ internal fun CapsuleContainerRows(
 }
 
 internal fun slidersForEditor(part: TrioSettingsPart): List<SliderSpec> = when (part) {
-    // "Appearance" holds no size rows any more: the capsule's length and the two cells'
-    // offsets size the CONTAINER, and are drawn under the layout that arranges it. What is
-    // left in that sheet is the role colours, which are not a size at all.
-    TrioSettingsPart.Appearance -> emptyList()
-    TrioSettingsPart.Battery, TrioSettingsPart.Readouts ->
-        geometrySliders().filter { it.part == null && it.editorOwner == part }
+    TrioSettingsPart.Appearance, TrioSettingsPart.Battery, TrioSettingsPart.Readouts ->
+        geometrySliders().filter { !it.capsuleOnly && it.part == null && it.editorOwner == part }
     // Each card gets its own rows. For the signal card those are the out-of-ring readings'
     // two sizes plus the in-ring dot size: the dots themselves have one shared geometry
     // (both rows, both cards, one bead), so that row is shared rather than per-card, while
@@ -695,13 +763,14 @@ internal fun PartSettingsSheet(
     ringSettings: TrioSettings = settings,
 ) {
     val a = TrioAppearance.of(settings)
-    val rows = slidersForEditor(part)
+    val rows = slidersForEditor(part).filter { it.visible(a) }
     val controls = contentControlsFor(part)
     val colors = if (part == TrioSettingsPart.Appearance || part == TrioSettingsPart.Battery) RoleColor.entries
         else part.part?.let(::roleColorsForPart).orEmpty()
-    val configuration = LocalConfiguration.current
-    val compact = configuration.screenHeightDp < 600 || configuration.fontScale > 1.3f
-    val maxHeight = (configuration.screenHeightDp * 0.72f).dp
+    val density = LocalDensity.current
+    val height = with(density) { LocalWindowInfo.current.containerSize.height.toDp() }
+    val compact = height < 600.dp || density.fontScale > 1.3f
+    val maxHeight = height * 0.72f
     // The system's gesture bar (or nav bar) overlays the bottom of the window, so the
     // sheet's last row has to stay above it. Only the bottom inset is taken: the sheet
     // is anchored to the bottom edge, and adding the side/top insets there would shift
@@ -760,7 +829,7 @@ internal fun PartSettingsSheet(
                             max = Prefs.MAX_LOW_THRESHOLD,
                             title = stringResource(R.string.low_threshold_title),
                             summary = stringResource(R.string.low_threshold_summary),
-                            enabled = a.glyph && a.roleColors,
+                            enabled = a.glyph && (a.roleColors || (a.ring && a.lowShowsValue)),
                             onValueChange = { value -> update { it.setLowThreshold(value) } },
                         )
                     }
@@ -831,6 +900,7 @@ private fun SliderRow(
         summary = stringResource(spec.summaryRes(a)),
         enabled = spec.enabled(a),
         valueTextSuffix = spec.suffix,
+        halfUnits = spec.halfUnits,
         onValueChange = { v -> update { r -> spec.write(r, v) } },
     )
 }

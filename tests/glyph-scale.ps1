@@ -47,7 +47,7 @@ $prefs = [System.IO.File]::ReadAllText($prefsPath)
 # matches the style-keyed call and still rejects the rectangular rewrite
 # (inkScale(w, h, rect)) that would silently mis-fit the capsule.
 if (![regex]::IsMatch($renderer,
-        'final float scale = inkScale\(w, h, appearance\.style\) \* appearance\.glyphFit\(\);')) {
+        'inkScale\(w, h, appearance\.style\) \* \(liveHost \? Math.min\(1f, zoom\) : zoom\)')) {
     throw 'the overall-size fit is no longer multiplied into the drawing scale'
 }
 
@@ -55,7 +55,7 @@ $fitMatch = [regex]::Match($appearance, '(?s)public float glyphFit\(\) \{.*?\n  
 if (!$fitMatch.Success) { throw 'Production glyphFit missing' }
 $fitBody = $fitMatch.Value
 if (![regex]::IsMatch($fitBody,
-        'Prefs\.clamp\(glyphScale, Prefs\.MIN_GLYPH_SCALE, Prefs\.MAX_GLYPH_SCALE\)')) {
+        'Math.max\(Prefs.MIN_GLYPH_SCALE, Math.min\(glyphScale, Prefs.MAX_GLYPH_SCALE\)\)')) {
     throw 'glyphFit no longer clamps the stored percentage'
 }
 if (![regex]::IsMatch($fitBody, '/ 100f;')) {
@@ -112,12 +112,12 @@ final class GlyphScaleTest {
         final int size = 120;
 
         TrioSettings cfg = TrioSettings.defaults();
-        eq("the shipped default is the unscaled look", cfg.glyphScale, DEF_GLYPH);
+        close("the shipped default is the unscaled look", cfg.glyphScale, DEF_GLYPH, 0);
         close("and its fit multiplier is one",
                 TrioAppearance.of(cfg).glyphFit(), 1.0, 0.0);
 
         // ---- the ring style ---------------------------------------------------
-        int[] full = ink(cfg, size, MAX_GLYPH, STYLE_RING);
+        int[] full = ink(cfg, size, 100, STYLE_RING);
         int[] step90 = ink(cfg, size, 90, STYLE_RING);
         int[] step80 = ink(cfg, size, 80, STYLE_RING);
         int[] step70 = ink(cfg, size, 70, STYLE_RING);
@@ -139,7 +139,7 @@ final class GlyphScaleTest {
         // is still the square of a linear factor (0.4105 ~= 0.6407^2), which is the
         // property this line exists to assert; what moved is how much of the full-size
         // drawing survives clipping.
-        final float factor = MIN_GLYPH / (float) MAX_GLYPH;
+        final float factor = MIN_GLYPH / 100f;
         close("the painted area falls with the square of the factor",
                 small[0] / (double) full[0], factor * factor, 0.08);
 
@@ -157,7 +157,7 @@ final class GlyphScaleTest {
         close("the painted height falls with the factor",
                 boxHeight(small) / (double) boxHeight(full), factor, 0.08);
 
-        // At the ceiling the glyph is fitted to the host, so it has to reach the
+        // At 100% the glyph is fitted to the host, so it has to reach the
         // edges; at the floor it must sit well inside, which is what shows the
         // translation followed the smaller scale instead of leaving the drawing
         // where it was and letting it hang off the corner.
@@ -194,14 +194,34 @@ final class GlyphScaleTest {
         ok("a percentage under the floor paints exactly the floor",
                 same(under, small));
         ok("a percentage over the ceiling paints exactly the ceiling",
-                same(over, full));
+                same(over, ink(cfg, size, MAX_GLYPH, STYLE_RING)));
+        android.os.Bundle old = new android.os.Bundle();
+        old.putInt(Prefs.KEY_GLYPH_SCALE, 91);
+        TrioSettings original = TrioSettings.fromBundle(old);
+        close("legacy integer percent retained", original.glyphScale, 91, 0);
+        android.os.Bundle delta = new android.os.Bundle();
+        delta.putInt(Prefs.KEY_GLYPH_HALF_PCT, 225);
+        delta.putInt(Prefs.KEY_GLYPH_DX, -7);
+        delta.putInt(Prefs.KEY_GLYPH_DY, 5);
+        delta.putInt(Prefs.KEY_PERF_MARGIN, 0);
+        TrioSettings changed = TrioSettings.fromBundle(delta, original);
+        close("fractional percent", TrioAppearance.of(changed).glyphFit(), 1.125, 0);
+        ok("half dp offsets and zero gap", changed.glyphDx == -7 && changed.glyphDy == 5
+                && changed.perfMargin == 0 && original.perfMargin == 2);
+        ok("settings transport", changed.equals(changed.copy())
+                && changed.equals(TrioSettings.fromBundle(changed.toBundle()))
+                && !changed.equals(original));
+        int[] enlarged = ink(cfg, size, MAX_GLYPH, STYLE_RING, 36);
+        close("enlarged ring spans 125% with headroom",
+                boxWidth(enlarged) / (double) boxWidth(full), 1.25, 0.03);
+        ok("enlargement leaves both edges intact", enlarged[1] > 0 && enlarged[3] < size + 71);
 
         // ---- the rectangular style -------------------------------------------
         // It is a different arrangement measured against a different ink box,
         // so it reaches the canvas down the same line but not by the same
         // numbers; checking it too keeps the multiplier from being wired into
         // one layout.
-        int[] rectFull = ink(cfg, size, MAX_GLYPH, STYLE_RECT);
+        int[] rectFull = ink(cfg, size, 100, STYLE_RECT);
         int[] rectSmall = ink(cfg, size, MIN_GLYPH, STYLE_RECT);
         ok("the rectangular style paints something at all", rectFull[0] > 0);
         ok("and it shrinks too", rectSmall[0] < rectFull[0]);
@@ -217,12 +237,18 @@ final class GlyphScaleTest {
 
     /** Paints the glyph and returns {count, minX, minY, maxX, maxY} of the ink. */
     private static int[] ink(TrioSettings cfg, int size, int scale, int style) {
+        return ink(cfg, size, scale, style, 0);
+    }
+
+    private static int[] ink(TrioSettings cfg, int host, int scale, int style, int pad) {
+        int size = host + pad * 2;
         cfg.glyphScale = scale;
         cfg.trioStyle = style;
         BufferedImage img = new BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB);
         java.awt.Graphics2D g = img.createGraphics();
         Canvas canvas = new Canvas(g);
-        TrioRenderer.drawInto(canvas, size, size, 79, false, false, false, false, -1, 4,
+        canvas.translate(pad, pad);
+        TrioRenderer.drawInto(canvas, host, host, 79, false, false, false, false, -1, 4,
                 new int[] { 4, 4 }, "", 0xFF000000, cfg, true);
         g.dispose();
 
@@ -327,6 +353,7 @@ $shared = @(
     (Join-Path $trio 'Prefs.java'),
     (Join-Path $trio 'TrioSettings.java'),
     (Join-Path $trio 'TrioGeometry.java'),
+    (Join-Path $trio 'TrioZones.java'),
     (Join-Path $trio 'TrioAppearance.java'),
     (Join-Path $trio 'TrioRenderer.java'))
 $sources = $preview + $shared + @(Get-ChildItem -Recurse -Filter *.java $src |

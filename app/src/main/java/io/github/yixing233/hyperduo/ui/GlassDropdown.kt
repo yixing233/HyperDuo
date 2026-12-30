@@ -104,8 +104,8 @@ internal fun GlassDropdownPreference(
 internal fun GlassDropdownPreference(
     entry: DropdownEntry,
     title: String,
-    summary: String? = null,
     modifier: Modifier = Modifier,
+    summary: String? = null,
     insideMargin: androidx.compose.foundation.layout.PaddingValues = androidx.compose.foundation.layout.PaddingValues(16.dp),
     enabled: Boolean = entry.enabled,
 ) {

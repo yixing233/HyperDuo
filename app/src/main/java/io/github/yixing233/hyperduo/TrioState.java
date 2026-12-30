@@ -10,7 +10,10 @@
 
 package io.github.yixing233.hyperduo;
 
+import android.Manifest;
+import android.annotation.SuppressLint;
 import android.content.Context;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.content.res.Resources;
 import android.os.SystemClock;
@@ -169,7 +172,7 @@ final class TrioState {
     static volatile int sDataSlot = -1;
 
     /** Telephony app context, captured from the first hooked view. */
-    private static volatile Context sContext;
+    private static volatile Context sApplicationContext;
     /** Last tint line logged, so a per-frame call site logs only when it changes. */
     private static volatile String sLastTint;
     /** Next {@link SystemClock#elapsedRealtime} at which telephony may be polled. */
@@ -241,8 +244,15 @@ final class TrioState {
     boolean wifiPresent = true;
     boolean islandHideBattery;
     String mobileType = "";
-    /** Per-SIM levels by slot; a fresh array each refresh, never mutated in place. */
-    int[] slotLevels = { -1, -1 };
+    /**
+     * Per-SIM levels by slot; overwritten in place by {@link #refresh()}.
+     *
+     * <p>Readers consume it during the frame that wrote it - the renderer reads
+     * both elements inside one {@code drawInto} - so the array is never held
+     * across a refresh. That is what makes reusing it safe; replacing it every
+     * frame only moved two ints from the stack to the young generation.
+     */
+    final int[] slotLevels = { -1, -1 };
     /** How many of {@link #slotLevels} carry a reading. */
     int sims;
 
@@ -295,6 +305,7 @@ final class TrioState {
         // level per SIM, or when the icon chain has never answered and the data
         // SIM's own reading is the only thing left to fall back on.
         if (TrioConfig.get().dualSim || TrioConfig.appearance().drawsAnySimRow()
+                || TrioConfig.appearance().stackedOut() || TrioConfig.appearance().shadeNative
                 || sMobileLevel < 0) {
             sampleSimsIfDue();
         }
@@ -309,7 +320,14 @@ final class TrioState {
         // on refresh(), so there is nothing to mirror them into here.
 
         final int[] slots = sSlotLevels;
-        slotLevels = new int[] { slots[0], slots[1] };
+        // Written in place, not replaced: refresh() runs once per glyph per
+        // frame, and the previous "fresh array each time, never mutated" rule
+        // cost two ints of garbage on every one of them. Nothing holds this
+        // array across a frame - the renderer reads it during the same draw -
+        // so overwriting the two elements is indistinguishable from handing out
+        // a new array, without the allocation.
+        slotLevels[0] = slots[0];
+        slotLevels[1] = slots[1];
         sims = (slots[0] >= 0 ? 1 : 0) + (slots[1] >= 0 ? 1 : 0);
 
         // Single row, no answer from the icon chain: the row still means "the SIM
@@ -331,19 +349,20 @@ final class TrioState {
      * anything.
      */
     static void attachContext(Context context) {
-        if (context == null || sContext != null) {
+        if (context == null || sApplicationContext != null) {
             return;
         }
         try {
             final Context app = context.getApplicationContext();
-            sContext = (app != null) ? app : context;
-            WifiPresence.start(sContext);
+            if (app == null) return;
+            sApplicationContext = app;
+            // A late hook may have missed bar inflation. Start the clock before
+            // any optional network/battery sampler can fail on a different ROM.
+            ClockTicker.start(sApplicationContext);
+            WifiPresence.start(sApplicationContext);
             // Same context, same reason: the battery broadcast is not routed
             // through the hooked views, so it needs a receiver of its own.
-            BatteryPresence.start(sContext);
-            // The one reading with no event behind it: the clock is correct until
-            // the minute rolls over, so it has to wake itself up.
-            ClockTicker.start(sContext);
+            BatteryPresence.start(sApplicationContext);
         } catch (Throwable ignored) {
             // leave it null; the reading stays on the single-row fallback
         }
@@ -361,7 +380,7 @@ final class TrioState {
             return;
         }
         sSimsDueAt = now + SIMS_INTERVAL_MS;
-        sampleSims(sContext);
+        sampleSims(sApplicationContext);
     }
 
     /**
@@ -374,12 +393,12 @@ final class TrioState {
      * repaint loop.
      */
     static boolean pollSimsNow() {
-        if (sContext == null) {
+        if (sApplicationContext == null) {
             return false;
         }
         final int[] before = sSlotLevels;
         final int beforeData = sDataSlot;
-        sampleSims(sContext);
+        sampleSims(sApplicationContext);
         final int[] after = sSlotLevels;
         return beforeData != sDataSlot || before[0] != after[0] || before[1] != after[1];
     }
@@ -393,10 +412,11 @@ final class TrioState {
      * one place that maps a subscription to its slot 鈥?resolved at run time
      * rather than assumed, because the ids differ per device.
      *
-     * <p>Every step is defensive: any missing permission, dead radio or absent
-     * subscription leaves the corresponding slot at {@code -1}, and the caller
-     * then falls back to a single row rather than drawing empty dots.
+     * <p>Lint checks the manager's manifest. The actual caller is SystemUI.
+     * Check its permissions before sampling and retain the previous reading
+     * when the subscription service rejects a query.
      */
+    @SuppressLint("MissingPermission")
     private static void sampleSims(Context context) {
         if (context == null) {
             return;
@@ -404,6 +424,11 @@ final class TrioState {
         final int[] levels = { -1, -1 };
         int dataSlot = -1;
         try {
+            // The host is SystemUI. Some ROMs grant only the privileged variant.
+            if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE)
+                    != PackageManager.PERMISSION_GRANTED
+                    && context.checkSelfPermission("android.permission.READ_PRIVILEGED_PHONE_STATE")
+                    != PackageManager.PERMISSION_GRANTED) return;
             final SubscriptionManager subs =
                     (SubscriptionManager) context.getSystemService(Context.TELEPHONY_SUBSCRIPTION_SERVICE);
             final TelephonyManager tel =
@@ -430,8 +455,12 @@ final class TrioState {
                     levels[slot] = levelOf(tel, subId);
                 }
             }
+        } catch (SecurityException denied) {
+            // The subscription service can reject a particular user or subscription.
+            return;
         } catch (Throwable ignored) {
-            // keep whatever the previous poll found
+            // A failed subscription query is not a SIM removal.
+            return;
         }
         // Publish only once the whole reading is consistent, so a frame never
         // pairs SIM 1's level with SIM 2's from a different poll.
@@ -459,7 +488,9 @@ final class TrioState {
                 return -1;
             }
             final int level = miuiLevel(strength);
-            return (level < 0 || level > 4) ? -1 : level;
+            if (level >= 0 && level <= 4) return level;
+            final int standard = strength.getLevel();
+            return standard >= 0 && standard <= 4 ? standard : -1;
         } catch (Throwable t) {
             return -1;
         }
@@ -529,18 +560,28 @@ final class TrioState {
      * can be read off a device instead of guessed at.
      */
     private void noteTint(int resolved) {
+        // A diagnostic, not a state change: it rides on every foreground() call,
+        // and MIUI's intensity arrives with per-frame float jitter, so an
+        // unconditional INFO here floods logcat on the draw path (issue #40).
+        // Same rule as every other dump in TrioHooks: only when the user asked
+        // for verbose logging.
+        //
+        // The gate comes BEFORE the message is built, not after. Building it is
+        // four Integer.toHexString calls and six string concatenations, and
+        // foreground() runs once per glyph per frame - on a shade pull that is
+        // several hundred short-lived Strings a second thrown away, all of them
+        // for a line that is not going to be printed. Comparing the previous
+        // message is likewise pointless when nothing is printed at all.
+        if (!TrioHooks.debugLog()) {
+            return;
+        }
         final String note = "tint: useTint=" + useTint
                 + " tint=" + Integer.toHexString(tintColor)
                 + " light=" + Integer.toHexString(lightColor)
                 + " dark=" + Integer.toHexString(darkColor)
                 + " intensity=" + darkIntensity
                 + " -> " + Integer.toHexString(resolved);
-        // A diagnostic, not a state change: it rides on every foreground() call,
-        // and MIUI's intensity arrives with per-frame float jitter, so an
-        // unconditional INFO here floods logcat on the draw path (issue #40).
-        // Same rule as every other dump in TrioHooks: only when the user asked
-        // for verbose logging.
-        if (TrioHooks.debugLog() && !note.equals(sLastTint)) {
+        if (!note.equals(sLastTint)) {
             sLastTint = note;
             TrioHooks.log(TrioHooks.LOG_INFO, note);
         }
@@ -548,7 +589,7 @@ final class TrioState {
 
     /** The system's night mode, as the configuration currently reports it. */
     private boolean nightMode() {
-        final Context context = sContext;
+        final Context context = sApplicationContext;
         if (context == null) {
             return false;
         }
@@ -660,6 +701,35 @@ final class TrioState {
     }
 
     /**
+     * Whether {@code resId} is shaped like a real resource id on this device.
+     *
+     * <p>An Android resource id packs the package id in its top byte. The
+     * application's own package is {@code 0x7f}; {@code 0x01} is the framework
+     * and {@code 0x00} is the shared "no package" space. Anything else - and in
+     * particular {@code 0xffffffff}, which is simply {@code -1} read as unsigned -
+     * can never resolve, and asking {@link Resources} about it is what makes
+     * AssetManager log the "No package ID" error on every single call.
+     *
+     * <p>Rejecting those here keeps the error out of logcat by never making the
+     * call, since the framework's complaint is emitted natively before the
+     * exception reaches Java. {@code 0} is rejected too: it is not a resource at
+     * all, and it is the one value {@link #noteSignalIcon} already refuses.
+     *
+     * <p>This mirrors {@code Resources.getResourceName} rather than second-
+     * guessing it: a well-formed id for a resource that does not exist still
+     * goes through and is answered by the existing catch, which is correct - that
+     * lookup logs nothing, and a genuinely missing drawable is a build fact worth
+     * learning.
+     */
+    private static boolean isResolvableId(int resId) {
+        if (resId == 0) {
+            return false;
+        }
+        final int packageId = (resId >>> 24) & 0xFF;
+        return packageId != 0x00 && packageId != 0xFF;
+    }
+
+    /**
      * Resolves a signal icon id to a classification code, caching the result.
      * Never returns null.
      */
@@ -670,6 +740,15 @@ final class TrioState {
     }
 
     private static int computeCode(Resources res, int resId) {
+        if (!isResolvableId(resId)) {
+            // Never hand a non-resource id to Resources. AssetManager2 logs
+            // "No package ID ff found for resource ID 0xffffffff" from native
+            // code *before* it throws, so a try/catch cannot suppress the line -
+            // the only way not to emit it is not to make the call. MIUI passes
+            // 0xffffffff through transformResId when a signal has no icon
+            // (lastSignalId starts at -1), and that value reaches here.
+            return C_IGNORE;
+        }
         final String name;
         try {
             name = res.getResourceEntryName(resId);
