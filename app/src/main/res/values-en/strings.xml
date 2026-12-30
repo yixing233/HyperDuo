@@ -1,7 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="drawing_master_title">Master switch</string>
-    <string name="drawing_quick_edit_title">Quick edit</string>
     <string name="drawing_order_title">Component order</string>
     <string name="app_name">HyperDuo</string>
     <string name="xposed_description">Merges Wi-Fi, mobile signal and battery into a single iPhone-Duo style trio glyph in the status bar.</string>
@@ -15,17 +13,16 @@
     <string name="group_track">Track</string>
     <string name="group_font">Font</string>
 
-    <string name="tab_parts">Components</string>
+    <string name="tab_parts">Parts</string>
     <string name="tab_home">Home</string>
 
-    <string name="drawing_priority_empty_summary">Nothing placed here yet. Use "Add component" below.</string>
+    <string name="drawing_priority_empty_summary">No components here yet</string>
     <string name="drawing_signal_out_of_ring_notice">The mobile signal is set to "outside the ring", so its dots are not drawn inside it.</string>
-    <string name="drawing_priority_first">#%1$d · shown first</string>
-    <string name="drawing_priority_fallback">#%1$d · takes over if above cannot draw</string>
+    <string name="drawing_priority_fallback">Standby</string>
     <string name="drawing_priority_move_up">Move up</string>
     <string name="drawing_priority_move_down">Move down</string>
     <string name="drawing_priority_remove">Remove</string>
-    <string name="drawing_priority_showing">#1 · showing now</string>
+    <string name="drawing_priority_showing">Showing now</string>
     <string name="drawing_pick_in_zone">In ring</string>
     <string name="drawing_pick_elsewhere">Elsewhere</string>
     <string name="drawing_move_title">Move it here?</string>
@@ -45,7 +42,6 @@
     <string name="drawing_hint_top">Top</string>
     <string name="drawing_hint_centre">Middle</string>
     <string name="drawing_hint_bottom">Bottom</string>
-    <string name="drawing_state_title">Preview state</string>
     <string name="drawing_scene_normal">Normal</string>
     <string name="drawing_scene_charging">Charging</string>
     <string name="drawing_scene_quick">Fast charging</string>
@@ -60,11 +56,11 @@
     <string name="drawing_occupant_sim_1">SIM 1 dots</string>
     <string name="drawing_occupant_sim_2">SIM 2 dots</string>
     <string name="drawing_occupant_type">Network type</string>
-    <string name="drawing_master_off">The master switch is off: the preview still draws the style you pick, but the status bar will not.</string>
+    <string name="drawing_master_off">Preview only. The status bar uses system icons.</string>
     <string name="drawing_settings_title">Settings for “%1$s”</string>
     <string name="drawing_settings_none">This part has no size or colour of its own.</string>
-    <string name="drawing_part_appearance">Overall appearance</string>
-    <string name="drawing_part_readouts">Power and temperature</string>
+    <string name="drawing_part_appearance">Size and position</string>
+    <string name="drawing_part_readouts">Readouts</string>
     <string name="drawing_outside_title">Outside components</string>
     <string name="out_order_move_in">Move toward the battery</string>
     <string name="out_order_move_out">Move outwards</string>
@@ -271,7 +267,7 @@
 
     <!-- Tooltip on a row greyed out by another setting; %1$s is that setting's name. -->
     <string name="gate_hint">Turn on &quot;%1$s&quot; first</string>
-    <string name="ring_position_native">Hand back to system</string>
+    <string name="ring_position_native">System</string>
     <string name="ring_position_wifi">Wi-Fi arcs position</string>
     <string name="ring_position_mobile">Mobile signal position</string>
     <string name="signal_mode_in_ring">In the ring</string>
@@ -289,7 +285,7 @@
     <string name="ring_position_type">Network type position</string>
     <string name="ring_position_clock">Clock position</string>
     <string name="drawing_part_battery">Battery outline</string>
-    <string name="drawing_part_ring">Battery ring</string>
+    <string name="drawing_part_ring">Ring appearance</string>
     <!-- The capsule's left column used to be reserved for the clock. -->
     <!-- issue #38: the launcher entry is an activity-alias and can be switched off. -->
     <string name="about_hide_icon">Hide launcher icon</string>
@@ -334,10 +330,27 @@
     <string name="font_installing">Installing…</string>
     <string name="font_clear_title">Back to the system font</string>
     <string name="font_clear_summary">Removes the installed font file; the trio text goes back to the system face.</string>
-    <!-- Shown greyed out when no custom font is in use. -->
-    <string name="font_clear_summary_idle">The system font is already in use.</string>
     <!-- %1$s is the font file's own name. -->
     <string name="font_applied">Applied %1$s</string>
     <string name="font_not_a_font">That file is not a font (only .ttf / .otf), ignored</string>
     <string name="font_failed">Could not install the font, please try again</string>
+    <string name="preview_background">Change preview background (%1$s)</string>
+    <string name="preview_edit_hint">Tap to place a component. Hold to edit it.</string>
+    <string name="group_shade">Control Center</string>
+    <string name="battery_policy">Battery overrides</string>
+    <string name="group_appearance">Appearance</string>
+    <string name="group_network">Signal and network</string>
+    <string name="group_charge">Battery and charging</string>
+    <string name="group_other">Other components</string>
+    <string name="outline_summary">Stroke %1$d</string>
+    <string name="summary_on">On</string>
+    <string name="summary_native_battery">System battery</string>
+    <string name="summary_custom">Custom readings</string>
+    <string name="summary_follow">Match status bar</string>
+    <string name="summary_dual">Separate SIM rows</string>
+    <string name="summary_auto">Auto</string>
+    <string name="summary_combined">Above signal</string>
+    <string name="summary_inline">Next to level</string>
+    <string name="summary_threshold">≤ %1$d%%</string>
+    <string name="summary_both">Power and temperature</string>
 </resources>

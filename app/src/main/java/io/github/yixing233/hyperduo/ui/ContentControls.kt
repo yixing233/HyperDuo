@@ -42,8 +42,8 @@ internal enum class ContentControl(val owner: TrioSettingsPart) {
     /** Master switch, then layout: both decide what exists at all. */
     Enabled(TrioSettingsPart.Appearance),
     Style(TrioSettingsPart.Appearance),
-    ShadeNative(TrioSettingsPart.Appearance),
-    ShadeDetails(TrioSettingsPart.Appearance),
+    ShadeNative(TrioSettingsPart.Shade),
+    ShadeDetails(TrioSettingsPart.Shade),
     // --- per component: its own switch ----------------------------------------
     Wifi(TrioSettingsPart.Wifi),
     /**
@@ -69,8 +69,8 @@ internal enum class ContentControl(val owner: TrioSettingsPart) {
     Sim2(TrioSettingsPart.Mobile),
     Value(TrioSettingsPart.Value),
     /** A charger puts the number in the ring's middle; see Prefs.KEY_CHARGING_SHOWS_VALUE. */
-    ChargingShowsValue(TrioSettingsPart.Value),
-    LowShowsValue(TrioSettingsPart.Value),
+    ChargingShowsValue(TrioSettingsPart.Policy),
+    LowShowsValue(TrioSettingsPart.Policy),
     Bolt(TrioSettingsPart.Bolt),
     /**
      * Network type, and the ONE piece that has a position choice of its own.

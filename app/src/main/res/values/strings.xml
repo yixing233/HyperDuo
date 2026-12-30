@@ -14,18 +14,15 @@
 
     <string name="tab_parts">组件</string>
     <string name="tab_home">首页</string>
-    <string name="drawing_master_title">总开关</string>
-    <string name="drawing_quick_edit_title">快捷编辑</string>
     <string name="drawing_order_title">组件排序</string>
 
-    <string name="drawing_priority_empty_summary">这一处还没有组件，点下面的「添加组件」</string>
+    <string name="drawing_priority_empty_summary">此处还没有组件</string>
     <string name="drawing_signal_out_of_ring_notice">移动信号已设为「环外」，信号点不会画在环内。</string>
-    <string name="drawing_priority_first">第 %1$d 位 · 优先显示</string>
-    <string name="drawing_priority_fallback">第 %1$d 位 · 上面画不出来时顶上</string>
+    <string name="drawing_priority_fallback">等待显示</string>
     <string name="drawing_priority_move_up">上移</string>
     <string name="drawing_priority_move_down">下移</string>
     <string name="drawing_priority_remove">移除</string>
-    <string name="drawing_priority_showing">第 1 位 · 正在显示</string>
+    <string name="drawing_priority_showing">正在显示</string>
     <string name="drawing_pick_in_zone">已在环内</string>
     <string name="drawing_pick_elsewhere">在别处</string>
     <string name="drawing_move_title">移到这一处？</string>
@@ -60,10 +57,10 @@
     <string name="out_order_move_out">往外移动</string>
     <string name="out_order_outwards">← 往外</string>
     <string name="out_order_battery">贴着电池 →</string>
-    <string name="drawing_part_appearance">外观</string>
+    <string name="drawing_part_appearance">图标尺寸与位置</string>
     <string name="drawing_part_battery">电池</string>
-    <string name="drawing_part_readouts">读数组</string>
-    <string name="drawing_part_ring">环内组件</string>
+    <string name="drawing_part_readouts">电池读数</string>
+    <string name="drawing_part_ring">圆环外观</string>
     <string name="drawing_preview_hidden">预览已隐藏</string>
     <string name="drawing_readout_sample_summary">环外读数组的示例，实际内容随状态变化。</string>
     <string name="drawing_theme_dark">深色</string>
@@ -82,7 +79,6 @@
     <string name="drawing_hint_top">上部</string>
     <string name="drawing_hint_centre">中部</string>
     <string name="drawing_hint_bottom">下部</string>
-    <string name="drawing_state_title">预览状态</string>
     <string name="drawing_scene_normal">正常</string>
     <string name="drawing_scene_charging">充电</string>
     <string name="drawing_scene_quick">快充</string>
@@ -95,7 +91,7 @@
     <string name="drawing_occupant_wifi">Wi-Fi 弧</string>
     <string name="drawing_occupant_mobile">移动信号点</string>
     <string name="drawing_occupant_type">网络类型</string>
-    <string name="drawing_master_off">已关闭总开关，预览按你选的样式照画，但状态栏不会显示。</string>
+    <string name="drawing_master_off">仅显示预览，状态栏沿用系统样式</string>
     <string name="drawing_settings_title">「%1$s」的设置</string>
     <string name="drawing_settings_none">这一项没有可调的尺寸或颜色。</string>
 
@@ -333,10 +329,27 @@
     <string name="font_installing">正在安装…</string>
     <string name="font_clear_title">恢复系统字体</string>
     <string name="font_clear_summary">移除已安装的字体文件，三合一文字回到系统字体。</string>
-    <!-- Shown greyed out when no custom font is in use. -->
-    <string name="font_clear_summary_idle">当前就是系统字体，无需恢复。</string>
     <!-- %1$s is the font file's own name. -->
     <string name="font_applied">已应用字体 %1$s</string>
     <string name="font_not_a_font">这个文件不是字体（只支持 .ttf / .otf），已忽略</string>
     <string name="font_failed">字体安装失败，请重试</string>
+    <string name="preview_background">切换预览背景，当前%1$s</string>
+    <string name="preview_edit_hint">轻点预览调整位置，长按编辑组件</string>
+    <string name="group_shade">控制中心</string>
+    <string name="battery_policy">电量显示策略</string>
+    <string name="group_appearance">整体外观</string>
+    <string name="group_network">信号与网络</string>
+    <string name="group_charge">电池与充电</string>
+    <string name="group_other">其他组件</string>
+    <string name="outline_summary">描边 %1$d</string>
+    <string name="summary_on">已开启</string>
+    <string name="summary_native_battery">原生电池</string>
+    <string name="summary_custom">自定义读数</string>
+    <string name="summary_follow">跟随状态栏</string>
+    <string name="summary_dual">双卡分排</string>
+    <string name="summary_auto">自动</string>
+    <string name="summary_combined">信号上方</string>
+    <string name="summary_inline">紧跟电量</string>
+    <string name="summary_threshold">≤ %1$d%%</string>
+    <string name="summary_both">功率和温度</string>
 </resources>

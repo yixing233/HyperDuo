@@ -62,10 +62,15 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
@@ -125,8 +130,9 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import com.kyant.backdrop.drawPlainBackdrop
-import com.kyant.backdrop.effects.runtimeShaderEffect
-import androidx.compose.ui.layout.layout
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import com.kyant.backdrop.drawBackdrop
 import com.kyant.backdrop.effects.blur
 import com.kyant.backdrop.effects.lens
@@ -466,13 +472,6 @@ fun SettingsScreen(repository: SettingsRepository) {
                 val labels = Prefs.normalizeNavLabels(settings.navLabels)
                 val openIndex = openTab.ordinal
 
-                // Three genuinely different widgets, not one widget with three parameter sets.
-                // Reading the reference made that clear: its docked bar is Miuix's own
-                // `NavigationBar` (which brings the item metrics, the divider policy and the
-                // label animation with it), its floating bar is a hand-built capsule, and its
-                // liquid style is a three-layer composition that tints a hidden copy of the row.
-                // Folding them into one Box, which is what this used to do, cannot produce any
-                // of the three.
                 when (style) {
                     Prefs.NAV_HYPER_OS -> DockedNavigationBar(
                         labels = labels,
@@ -519,8 +518,8 @@ fun SettingsScreen(repository: SettingsRepository) {
                 label = "mainTabNavigation",
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(surfaceColor)
-                    .kyantLayerBackdrop(navBackdrop),
+                    .kyantLayerBackdrop(navBackdrop)
+                    .background(surfaceColor),
             ) { currentTab ->
                 val tabBlurRadius by transition.animateFloat(
                     transitionSpec = { tween(280, easing = FastOutSlowInEasing) },
@@ -528,49 +527,43 @@ fun SettingsScreen(repository: SettingsRepository) {
                 ) { state -> if (state == EnterExitState.Visible) 0f else 12f }
                 Box(Modifier.fillMaxSize().blur(tabBlurRadius.dp)) {
                     pageStateHolder.SaveableStateProvider(currentTab.name) {
-                        SettingsPage(
-                            tab = currentTab,
-                            isTop = currentTab == openTab,
-                            bottomPadding = padding.calculateBottomPadding(),
-                            onRestart = {
-                                restarter.reset()
-                                restarting = true
-                            },
-                        ) {
+                        val restart = {
+                            restarter.reset()
+                            restarting = true
+                        }
+                        SettingsPage(currentTab, currentTab == openTab, padding.calculateBottomPadding(), restart) { listState, insets ->
                             when (currentTab) {
-                                SettingsTab.Drawing -> drawingTab(
+                                SettingsTab.Drawing -> DrawingEditor(
+                                    listState = listState,
+                                    contentPadding = insets,
+                                    active = serviceState.value != null,
                                     settings = settingsState.value,
                                     update = { block -> update(block) },
                                     onEditColor = { role -> editing = role },
                                     onResetColors = { resettingColors = true },
-                                    // The style tiles preview the OTHER arrangement's own
-                                    // components, so they need a read of that arrangement
-                                    // rather than of the live one.
                                     snapshotForStyle = { style -> repository.readForStyle(style) },
                                 )
-                                // Not an item: this destination is a page in its own right and
-                                // brings its own list. Wrapping it in one lazy item is exactly
-                                // what removed the rubber band - the host had nothing left to
-                                // scroll once that single tall item was on screen.
-                                SettingsTab.Parts -> item {
-                                    PartsPage(
-                                        settings = settingsState.value,
-                                        onEdit = { partEditing.value = it },
-                                        installingFont = installingFont,
-                                        onChooseFont = { fontPicker.launch(arrayOf("*/*")) },
-                                        onClearFont = { fontPath ->
-                                            // Cleared from the settings first, so the status bar is
-                                            // already back on the system face by the time the file
-                                            // goes; a delete that failed would otherwise leave a
-                                            // setting pointing at a file that is gone.
-                                            update { it.setFontPath("") }
-                                            scope.launch { FontInstaller.remove(fontPath) }
-                                        },
-                                    )
+                                SettingsTab.Parts -> PartsPage(
+                                    listState = listState,
+                                    contentPadding = insets,
+                                    settings = settingsState.value,
+                                    onEdit = { partEditing.value = it },
+                                    installingFont = installingFont,
+                                    onChooseFont = { fontPicker.launch(arrayOf("*/*")) },
+                                    onClearFont = { fontPath ->
+                                        // Cleared from the settings first, so the status bar is
+                                        // already back on the system face by the time the file
+                                        // goes; a delete that failed would otherwise leave a
+                                        // setting pointing at a file that is gone.
+                                        update { it.setFontPath("") }
+                                        scope.launch { FontInstaller.remove(fontPath) }
+                                    },
+                                )
+                                SettingsTab.About -> SectionList(listState, insets, 12.dp) {
+                                    aboutTab(settingsState.value, serviceState.value, updater, showMessage) {
+                                        block -> update(block)
+                                    }
                                 }
-                                SettingsTab.About -> aboutTab(
-                                    settingsState.value, serviceState.value, updater, showMessage,
-                                ) { block -> update(block) }
                             }
                         }
                     }
@@ -588,6 +581,11 @@ fun SettingsScreen(repository: SettingsRepository) {
                     show = true,
                     part = editingPart,
                     settings = settingsState.value,
+                    preview = {
+                        if (editingPart != TrioSettingsPart.Shade) {
+                            ComponentPreview(editingPart, settingsState.value)
+                        }
+                    },
                     update = { block -> update(block) },
                     onEditColor = { role ->
                         partEditing.value = null
@@ -670,18 +668,22 @@ private fun SettingsPage(
     isTop: Boolean,
     bottomPadding: Dp,
     onRestart: () -> Unit,
-    content: LazyListScope.() -> Unit,
+    content: @Composable (LazyListState, PaddingValues) -> Unit,
 ) {
     val scrollBehavior = MiuixScrollBehavior(rememberTopAppBarState())
+    val listState = rememberLazyListState()
     LaunchedEffect(isTop) {
         if (isTop) {
             scrollBehavior.state.heightOffset = 0f
             scrollBehavior.state.contentOffset = 0f
+            listState.scrollToItem(0)
         }
     }
-    val pageTitle = stringResource(
-        if (tab == SettingsTab.About) R.string.about_title else R.string.app_name,
-    )
+    val pageTitle = stringResource(when (tab) {
+        SettingsTab.Drawing -> R.string.app_name
+        SettingsTab.Parts -> R.string.tab_parts
+        SettingsTab.About -> R.string.about_title
+    })
     val restartTitle = stringResource(R.string.restart_title)
     val surfaceColor = MiuixTheme.colorScheme.surface
     val barBlurSupported = isRuntimeShaderSupported()
@@ -689,29 +691,8 @@ private fun SettingsPage(
 
     Scaffold(
         topBar = {
-            // Three layers, and the thing that makes the reference look the way it does is
-            // that all three are tied to the SCROLL, not to a constant:
-            //
-            //   collapsedFraction == 0 (page at rest under an expanded bar)
-            //       the light 6dp layer is fully present and the 16dp masked layer is
-            //       invisible - a bar you can see the page through;
-            //   collapsedFraction == 1 (content scrolled under the bar)
-            //       the light layer has faded out and the masked layer is fully present -
-            //       the bar thickens as things pass beneath it.
-            //
-            // That hand-off is the effect. Two fixed-opacity layers, which is what this had
-            // before, give a bar that is blurry in exactly the same way whether anything is
-            // behind it or not - legible, but flat, and that flatness is what "not the same
-            // as the reference" looks like.
+            // Crossfade the two blur passes as the large title collapses.
             val collapsed = scrollBehavior.state.collapsedFraction.coerceIn(0f, 1f)
-            // clipToBounds on the container: the masked layer is deliberately drawn taller
-            // than the bar so its gradient has room to fade, and without a clip on the
-            // parent that overflow is painted below the bar - a hard horizontal edge across
-            // the top of the page.
-            // Capped to the content column like the list, and centred by the box:
-            // the large title then starts where the cards start instead of floating
-            // in the window margin. The blur layers above still span the full bar -
-            // they match THIS box, not the bar.
             Box(
                 modifier = Modifier.clipToBounds(),
                 contentAlignment = Alignment.TopCenter,
@@ -733,25 +714,28 @@ private fun SettingsPage(
                     Box(
                         modifier = Modifier
                             .matchParentSize()
-                            // expandDrawHeight BEFORE graphicsLayer: the expansion has to
-                            // happen in the measure/layout pass, and graphicsLayer starts a
-                            // new layer whose bounds are already fixed. Reversed, the drawn
-                            // surface is laid out taller than the bar it lives in and its
-                            // overflow shows as a hard edge under the bar - the boundary
-                            // that was visible across the top of the page.
-                            .expandDrawHeight(1.184625f)
-                            .graphicsLayer { alpha = collapsed }
+                            .graphicsLayer {
+                                alpha = collapsed
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithCache {
+                                // Fade only the lower edge, measured in bar coordinates.
+                                // The blur's own sampling bounds extend past that edge.
+                                val mask = Brush.verticalGradient(
+                                    listOf(Color.Black, Color.Transparent),
+                                    startY = (size.height - 16.dp.toPx()).coerceAtLeast(0f),
+                                    endY = size.height,
+                                )
+                                onDrawWithContent {
+                                    drawContent()
+                                    drawRect(mask, blendMode = BlendMode.DstIn)
+                                }
+                            }
                             .drawPlainBackdrop(
                                 backdrop = pageBackdrop,
                                 shape = { RectangleShape },
-                                effects = {
-                                    blur(16.dp.toPx())
-                                    runtimeShaderEffect(
-                                        key = "progressive-blur-alpha-mask",
-                                        shaderString = PROGRESSIVE_BLUR_ALPHA_MASK_SHADER,
-                                        uniformShaderName = "content",
-                                    ) { setFloatUniform("size", size.width, size.height) }
-                                },
+                                effects = { blur(16.dp.toPx()) },
+                                onDrawSurface = { drawRect(surfaceColor.copy(alpha = 0.38f)) },
                             ),
                     )
                 } else {
@@ -791,60 +775,25 @@ private fun SettingsPage(
     ) { padding ->
         Box(
             Modifier.fillMaxSize()
-                // The page surface moved here from the list: with the column capped
-                // below, only the list would paint it and the margins either side
-                // would fall through to the window behind.
-                .background(surfaceColor)
-                // Record the page, not just the list: the top bar samples this backdrop.
+                // Capture an opaque page so translucent cards cannot show sharp
+                // text through the blurred copy underneath the title.
                 .kyantLayerBackdrop(pageBackdrop)
+                .background(surfaceColor)
                 .nestedScroll(scrollBehavior.nestedScrollConnection),
             contentAlignment = Alignment.TopCenter,
         ) {
-            SectionList(
-                contentPadding = PaddingValues(
+            // Insets scroll with the rows so both bars can sample the entire page.
+            content(
+                listState,
+                PaddingValues(
                     start = 12.dp,
-                    top = padding.calculateTopPadding() + 12.dp,
+                    top = padding.calculateTopPadding() + PageTopGap,
                     end = 12.dp,
-                    bottom = bottomPadding + 24.dp,
+                    bottom = bottomPadding + 12.dp,
                 ),
-                isTop = isTop,
-                content = content,
             )
         }
     }
-}
-
-/**
- * Vertical alpha mask for the top bar's progressive blur: opaque at the bar's top,
- * fading to nothing by half its (expanded) height.
- *
- * <p>`smoothstep(size.y, size.y * 0.5, coord.y)` runs from 1 at `coord.y == size.y` to 0
- * at half that, which is the direction that matters - the mask has to be DENSE where the
- * bar meets the status bar and empty where the page continues, or the bar would end on a
- * hard edge and read as a painted strip.
- */
-private const val PROGRESSIVE_BLUR_ALPHA_MASK_SHADER = """
-uniform shader content;
-uniform float2 size;
-half4 main(float2 coord) {
-    float blurAlpha = smoothstep(size.y, size.y * 0.5, coord.y);
-    return content.eval(coord) * blurAlpha;
-}
-"""
-
-/**
- * Measures a child TALLER than the space it is given, then reports the original height.
- *
- * <p>For the progressive blur: the mask fades over the expanded height, so there has to BE
- * expanded height for it to fade across. Reporting the original height keeps the layout
- * unchanged - only the drawing surface grew.
- */
-private fun Modifier.expandDrawHeight(factor: Float) = layout { measurable, constraints ->
-    val expandedHeight = (constraints.maxHeight * factor).toInt()
-    val placeable = measurable.measure(
-        constraints.copy(minHeight = expandedHeight, maxHeight = expandedHeight),
-    )
-    layout(constraints.maxWidth, constraints.maxHeight) { placeable.placeRelative(0, 0) }
 }
 
 /**
@@ -1081,7 +1030,7 @@ private fun NavigationPill(
             },
             highlight = {
                 Highlight.Default.copy(width = 0.75.dp, blurRadius = 0.4.dp,
-                    alpha = if (darkTheme) 0.78f else 0.96f)
+                    alpha = if (darkTheme) 0.68f else 0.82f)
             },
             shadow = null,
             layerBlock = { scaleX = baseScale(); scaleY = baseScale() },
@@ -1117,7 +1066,10 @@ private fun NavigationPill(
             val slotPx = with(density) { slot.toPx() }
             Box(Modifier.matchParentSize()
                 .absoluteOffset { IntOffset(panelShift.roundToInt(), 0) }
-                .shadow(6.dp, shape, clip = false)
+                // A translucent capsule also shows the shadow inside its outline.
+                .shadow(4.dp, shape, clip = false,
+                    ambientColor = Color.Black.copy(alpha = 0.18f),
+                    spotColor = Color.Black.copy(alpha = 0.28f))
                 .then(material))
 
             if (!liquid) {
@@ -1179,7 +1131,9 @@ private fun NavigationPill(
                         layerBlock = { scaleX = lensScaleX(); scaleY = lensScaleY() },
                         onDrawSurface = {
                             val p = press.coerceIn(0f, 1f)
-                            drawRect((if (darkTheme) Color.White else Color.Black).copy(alpha = 0.10f * (1f - p)))
+                            val tint = if (darkTheme) Color.White.copy(alpha = 0.10f)
+                                else Color.Black.copy(alpha = 0.065f)
+                            drawRect(tint, alpha = 1f - p)
                             drawRect(Color.White.copy(alpha = 0.035f * p))
                         },
                     )
@@ -1346,60 +1300,27 @@ private fun GlassIconButton(
     }
 }
 
-/**
- * The scrolling body of one destination: the shared header and then the rows of
- * whichever section this is.
- *
- * Each destination carries its own copy of the header 鈥?the preview and the strip
- * are the same two rows everywhere 鈥?because they have to scroll with the list
- * they belong to. A band pinned above the display would not: it would have to sit
- * outside every destination, which is a different page shape from the one the rows
- * were written for.
- *
- * The rows arrive as a [LazyListScope] builder rather than a composable so each
- * section keeps contributing plain `item {}`s: the list owns their identity and
- * therefore their state, and the shape of the four `*Tab` functions is unchanged.
- *
- * [isTop] is whether this destination is the section currently on screen 鈥?the top
- * of the back stack. It gates the reset to the first row, so a section opens at the
- * top every time the strip brings it forward rather than resuming where it was left.
- */
+internal val PageTopGap = 12.dp
+
 @Composable
-private fun SectionList(
+internal fun SectionList(
+    listState: LazyListState,
     contentPadding: PaddingValues,
-    isTop: Boolean,
+    spacing: Dp = 0.dp,
     content: LazyListScope.() -> Unit,
 ) {
-    // A section is a place the reader arrives at, not a document they come back to:
-    // opening one starts at its first row. The offset therefore belongs to the visit
-    // and is not carried across. Saved page state can restore the old list position,
-    // so reset it explicitly on arrival, including an interrupted return transition.
-    //
-    // Keyed on [isTop] rather than run once, because the same composed list is
-    // covered and uncovered as sections change; the reset has to happen on each
-    // arrival, not on the composition that happened to create it.
-    val listState = rememberLazyListState()
-    LaunchedEffect(isTop) {
-        if (isTop) listState.scrollToItem(0)
-    }
-
     LazyColumn(
         state = listState,
         modifier = Modifier
-            // The one funnel every page renders through: capping the column here
-            // centres it on wide windows (a tablet in landscape) instead of
-            // stretching it edge to edge. The surface it sits on is painted by the
-            // caller, so the margins either side read as page, not as window.
-            // Cap before the fill: fillMaxHeight pins the height constraints, and
-            // a cap after any fill would sit against already-pinned mins.
+            .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
             .widthIn(max = PageContentWidth)
-            .fillMaxHeight(),
+            .fillMaxSize(),
         contentPadding = contentPadding,
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        content()
-    }
+        verticalArrangement = Arrangement.spacedBy(spacing),
+        content = content,
+    )
 }
+
 /**
  * The gate sentence for a gated row, or null when it is live.
  *
