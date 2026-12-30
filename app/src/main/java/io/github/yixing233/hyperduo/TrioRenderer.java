@@ -1528,12 +1528,17 @@ final class TrioRenderer {
         return Math.max(1, Math.round(sizeDp * density));
     }
 
-    /**
-     * The pixel width that gives a box {@code height} pixels tall the reference
-     * aspect, dot row or not.
-     */
+    // Most of the label sits in the space above the two shorter bars.
+    private static final float SIGNAL_HEADROOM = 1f / 6f;
+
     static int signalColumnHeight(int height, String type, TrioAppearance a) {
-        return a.combinedSignal() && type != null && !type.isEmpty() ? Math.round(height * 1.5f) : height;
+        return a.combinedSignal() && type != null && !type.isEmpty()
+                ? height + Math.round(height * SIGNAL_HEADROOM) : height;
+    }
+
+    /** The morph and the final drawing must agree on the origin of the bars. */
+    static int signalLabelInset(int columnHeight) {
+        return columnHeight - Math.round(columnHeight / (1f + SIGNAL_HEADROOM));
     }
 
     /** A single measured view keeps the label and both SIM rows together in the strip. */
@@ -1574,18 +1579,39 @@ final class TrioRenderer {
             drawOutSignal(c, width, height, bars, dots, fg, a);
             return;
         }
-        final int labelHeight = Math.round(height / 3f);
+        final int inset = signalLabelInset(height);
+        final int signalHeight = height - inset;
         if (type != null && !type.isEmpty()) {
             applyWeight(a.typeWeight);
-            final float size = fitSize(type, Math.min(labelHeight, height * a.outTypeSize
-                    / (1.5f * a.outSignalSize)), width, a.typeSuffixScale);
-            drawType(c, type, width / 2f, inkCentredBaseline(type, size, labelHeight * 0.45f),
-                    size, fg, a);
+            final float scale = signalScale(width, signalHeight);
+            final float left = (width - TrioGeometry.STACK_INK_W * scale) * .5f;
+            final float gap = Math.max(1f, TrioGeometry.STACK_BAR_W * scale * .24f);
+            // Clear the third bar horizontally and the top of the second vertically.
+            final float room = 2f * TrioGeometry.STACK_PITCH * scale - gap;
+            final float bottom = inset + signalBaseline(signalHeight, dots >= 0, scale)
+                    - TrioGeometry.STACK_BAR_H[1] * scale - Math.max(2f, gap);
+            float size = fitSize(type, signalHeight * (float) a.outTypeSize / a.outSignalSize,
+                    room, a.typeSuffixScale);
+            final float inkHeight = textInkHeight(type, size);
+            if (inkHeight > bottom && bottom > 0f) {
+                size *= bottom / inkHeight;
+                textInkHeight(type, size);
+            }
+            drawType(c, type, left + room * .5f, bottom - Math.max(0, TEXT_INK.bottom), size, fg, a);
         }
         final int save = c.save();
-        c.translate(0f, labelHeight);
-        drawOutSignal(c, width, height - labelHeight, bars, dots, fg, a);
+        c.translate(0f, inset);
+        drawOutSignal(c, width, signalHeight, bars, dots, fg, a);
         c.restoreToCount(save);
+    }
+
+    static float signalScale(float width, float height) {
+        return Math.min(width / TrioGeometry.STACK_INK_W, height / TrioGeometry.STACK_INK_H);
+    }
+
+    static float signalBaseline(float height, boolean dots, float scale) {
+        return (height - outSignalInkH(dots) * scale) * .5f
+                + TrioGeometry.STACK_BAR_H[TrioGeometry.STACK_COLUMNS - 1] * scale;
     }
 
     static int outSignalWidth(int height) {
@@ -1625,8 +1651,7 @@ final class TrioRenderer {
         // box is only what centres the drawing here, and dividing the pixels by
         // it would make the same bars a third taller whenever the dot row is
         // absent.
-        final float inkH = outSignalInkH(dotRow);
-        final float scale = Math.min(width / inkW, height / TrioGeometry.STACK_INK_H);
+        final float scale = signalScale(width, height);
         if (scale <= 0f) {
             return false;
         }
@@ -1634,8 +1659,7 @@ final class TrioRenderer {
         final float x0 = (width - inkW * scale) / 2f;
         // One baseline for all four bars: the steps are in the tops, which is
         // what makes the row read as a level rather than as four separate bars.
-        final float baseline = (height - inkH * scale) / 2f
-                + TrioGeometry.STACK_BAR_H[columns - 1] * scale;
+        final float baseline = signalBaseline(height, dotRow, scale);
         final float barW = TrioGeometry.STACK_BAR_W * scale;
         final float radius = barW / 2f;
         final float dotR = TrioGeometry.STACK_DOT_D * scale / 2f;

@@ -5095,9 +5095,9 @@ final class TrioHooks {
             super(context);
         }
 
-        int labelHeight() {
+        int labelInset() {
             return host != null && !signalLabel(rowAppearance(host), dots).isEmpty()
-                    ? Math.round(getHeight() / 3f) : 0;
+                    ? TrioRenderer.signalLabelInset(getHeight()) : 0;
         }
 
         @Override

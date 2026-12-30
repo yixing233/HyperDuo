@@ -247,7 +247,7 @@ final class ShadeMorph extends Drawable {
     private final Bitmap accessories;
     private final String value;
     private final TrioAppearance a;
-    private final float stroke, sourceWidth, sourceHeight, scale, level, labelHeight;
+    private final float stroke, sourceWidth, sourceHeight, scale, level, labelInset;
     private int draws;
 
     private ShadeMorph(ViewGroup row, ViewGroup meter, View icon, TrioState state,
@@ -262,7 +262,7 @@ final class ShadeMorph extends Drawable {
         iconAlpha = icon.getTransitionAlpha();
         originalClip = icon.getClipBounds();
         signalAlpha = signal.getTransitionAlpha();
-        labelHeight = signal.labelHeight();
+        labelInset = signal.labelInset();
         a = TrioConfig.appearance();
         level = Math.max(0, Math.min(100, state.level)) / 100f;
         value = Integer.toString(Math.max(0, state.level));
@@ -403,15 +403,14 @@ final class ShadeMorph extends Drawable {
         float zoom = signal.getScaleX();
         float left = signal.getX() + signal.getPivotX() * (1f - zoom) - shift;
         float top = signal.getY() + signal.getPivotY() * (1f - zoom);
-        top += labelHeight * zoom;
+        top += labelInset * zoom;
         boolean parallel = dual && TrioConfig.appearance(true).parallelSignal;
         float width = TrioRenderer.signalColumnWidth(signal.getWidth(), parallel) * zoom;
-        float height = (signal.getHeight() - labelHeight) * zoom;
-        float s = Math.min(width / TrioGeometry.STACK_INK_W, height / TrioGeometry.STACK_INK_H);
+        float height = (signal.getHeight() - labelInset) * zoom;
+        float s = TrioRenderer.signalScale(width, height);
         float barW = TrioGeometry.STACK_BAR_W * s;
         float x0 = left + (width - TrioGeometry.STACK_INK_W * s + barW) / 2f;
-        float baseline = top + (height - TrioRenderer.outSignalInkH(dual && !parallel) * s) / 2f
-                + TrioGeometry.STACK_BAR_H[3] * s;
+        float baseline = top + TrioRenderer.signalBaseline(height, dual && !parallel, s);
         float dotY = baseline + (TrioGeometry.STACK_DOT_GAP + TrioGeometry.STACK_DOT_D * .5f) * s;
         paint.setStyle(Paint.Style.FILL);
         for (int band = 0; band < 2; band++) {

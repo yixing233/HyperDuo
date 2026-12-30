@@ -586,21 +586,22 @@ public final class RingSlotsTest {
             ok(a.parallelSignal && a.combinedSignal() && a.stackedOut(), "parallel round trip");
             ok(!a.forControlCenter(s).parallelSignal, "native header remains stacked");
             int h = 100, w = TrioRenderer.outSignalWidth(h);
+            int total = TrioRenderer.signalColumnHeight(h, "5G", a);
             int pair = TrioRenderer.signalWidth(h, 4, a);
             ok(pair > w * 2 && TrioRenderer.signalWidth(h, -1, a) == w, "release second column");
-            BufferedImage both = new BufferedImage(pair, 150, BufferedImage.TYPE_INT_ARGB);
+            BufferedImage both = new BufferedImage(pair, total, BufferedImage.TYPE_INT_ARGB);
             Graphics2D g = both.createGraphics();
-            TrioRenderer.drawSignalColumn(new Canvas(g), pair, 150, 1, 4, -1, "4G", "5G", a);
+            TrioRenderer.drawSignalColumn(new Canvas(g), pair, total, 1, 4, -1, "4G", "5G", a);
             g.dispose();
             for (int i = 0; i < 2; i++) {
-                BufferedImage single = new BufferedImage(w, 150, BufferedImage.TYPE_INT_ARGB);
+                BufferedImage single = new BufferedImage(w, total, BufferedImage.TYPE_INT_ARGB);
                 g = single.createGraphics();
-                TrioRenderer.drawSignalColumn(new Canvas(g), w, 150, i == 0 ? 1 : 4, -1,
+                TrioRenderer.drawSignalColumn(new Canvas(g), w, total, i == 0 ? 1 : 4, -1,
                         -1, i == 0 ? "4G" : "5G", a);
                 g.dispose();
                 int x0 = i == 0 ? 0 : pair - w;
-                ok(Arrays.equals(both.getRGB(x0, 0, w, 150, null, 0, w),
-                        single.getRGB(0, 0, w, 150, null, 0, w)), "independent SIM pixels " + i);
+                ok(Arrays.equals(both.getRGB(x0, 0, w, total, null, 0, w),
+                        single.getRGB(0, 0, w, total, null, 0, w)), "independent SIM pixels " + i);
             }
         }
     }
@@ -611,25 +612,51 @@ public final class RingSlotsTest {
         s.signalMode = Prefs.SIGNAL_OUT_RING;
         s.mobileTypeMode = Prefs.MOBILE_TYPE_OUT_RING;
         TrioAppearance a = TrioAppearance.of(TrioSettings.fromBundle(s.toBundle(), base()));
-        int h = 100, w = TrioRenderer.outSignalWidth(h);
+        int h = 100;
         int total = TrioRenderer.signalColumnHeight(h, "5GA", a);
-        ok(total > h, "combined column reserves a label row");
+        ok(total > h && total < 1.25f * h, "combined column reserves only the extra cap height");
         ok(TrioRenderer.signalColumnHeight(h, a.visibleType("5GA", true), a) == h,
                 "hiding type on Wi-Fi releases the label row");
+        for (int dp : new int[] {6, 15, 20}) {
+            s.outSignalSize = dp;
+            for (int size : new int[] {8, 14, 26}) {
+                s.outTypeSize = size;
+                for (String type : new String[] {"4G", "5G", "5GA"}) {
+                    for (int dots : new int[] {-1, 2}) {
+                        shortBarLabel(TrioAppearance.of(s), dp * 3, type, dots);
+                    }
+                }
+            }
+        }
+    }
+
+    static void shortBarLabel(TrioAppearance a, int h, String type, int dots) {
+        int total = TrioRenderer.signalColumnHeight(h, type, a);
+        int inset = TrioRenderer.signalLabelInset(total), w = TrioRenderer.outSignalWidth(h);
+        String context = type + " h=" + h + " dots=" + dots + " size=" + a.outTypeSize;
+        ok(total - inset == h, "morph matches signal height " + context);
         BufferedImage full = new BufferedImage(w, total, BufferedImage.TYPE_INT_ARGB);
         BufferedImage bars = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         Graphics2D f = full.createGraphics(), b = bars.createGraphics();
-        TrioRenderer.drawSignalColumn(new Canvas(f), w, total, 4, 2, -1, "5GA", a);
-        TrioRenderer.drawOutSignal(new Canvas(b), w, h, 4, 2, -1, a);
+        TrioRenderer.drawSignalColumn(new Canvas(f), w, total, 4, dots, -1, type, a);
+        TrioRenderer.drawOutSignal(new Canvas(b), w, h, 4, dots, -1, a);
         f.dispose();
         b.dispose();
-        int labelInk = 0, changed = 0;
+        int left = w, right = -1, bottom = -1, changed = 0;
         for (int y = 0; y < total; y++) for (int x = 0; x < w; x++) {
-            if (y < total - h) {
-                if ((full.getRGB(x, y) >>> 24) != 0) labelInk++;
-            } else if (full.getRGB(x, y) != bars.getRGB(x, y - total + h)) changed++;
+            int bar = y < inset ? 0 : bars.getRGB(x, y - inset);
+            if (bar == full.getRGB(x, y)) continue;
+            if ((bar >>> 24) != 0) changed++;
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            bottom = Math.max(bottom, y);
         }
-        ok(labelInk > 0 && changed == 0, "type above both SIM rows leaves their pixels unchanged");
+        ok(right >= 0 && left < w * .2f && right < w * .54f && changed == 0,
+                "label stays over the first two bars " + context + " x=" + left + ".." + right);
+        int secondTop = 0;
+        while (secondTop < h && bars.getRGB(Math.round(w * .37f), secondTop) == 0) secondTop++;
+        int gap = inset + secondTop - bottom - 1;
+        ok(gap >= 0 && gap <= Math.ceil(h * .12f), "short-bar clearance " + context + " gap=" + gap);
     }
 
     static void inlineCharge() throws Exception {
